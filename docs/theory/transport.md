@@ -39,50 +39,55 @@ Prevents unphysical viscosity at very low temperatures where Sutherland's law br
 
 \[
 \mu(T) = \begin{cases}
-C_0 T_1 & T < T_1 \\
-C_0 T & T_1 \leq T \leq S \\
-\mu_{\text{ref}} \left( \frac{T}{T_{\text{ref}}} \right)^{3/2} \frac{T_{\text{ref}} + S}{T + S} & T > S
+c_2 T_1 & T < T_1 \\
+c_2 T & T_1 \leq T \leq T_2 \\
+\dfrac{c_1 T^{3/2}}{T + S} & T > T_2
 \end{cases}
 \]
 
-where:
+where (defaults, all can be set as parameters `c1`, `c2`, `S`, `T1`, `T2`):
 
-- \(\mu_{\text{ref}} = 1.716 \times 10^{-5}\) kg/(m·s)
-- \(T_{\text{ref}} = 273.15\) K
+- \(c_1 = 1.458 \times 10^{-6}\) kg/(m·s·K\(^{1/2}\))
 - \(S = 110.4\) K
-- \(C_0 = 6.93873 \times 10^{-8}\) kg/(m·s·K)
 - \(T_1 = 40\) K
+- \(T_2 = 110.4\) K
+- \(c_2 = c_1 \sqrt{T_2} / (T_2 + S) = 6.9381389247 \times 10^{-8}\) kg/(m·s·K)
+
+The default \(c_2\) is the slope of the line through the origin that meets Sutherland's law at \(T_2\), so \(\mu\) is continuous at \(T_2\). It is computed from \(c_1\), \(S\) and \(T_2\) when `c2` is not given, so it stays continuous when those are changed. An explicit `c2` is used as given, even if it breaks continuity at \(T_2\). At \(T_1\), \(\mu\) is continuous for any \(c_2\).
 
 The temperature derivative is:
 
 \[
 \frac{d\mu}{dT} = \begin{cases}
 0 & T < T_1 \\
-C_0 & T_1 \leq T \leq S \\
-\text{(Sutherland derivative)} & T > S
+c_2 & T_1 \leq T \leq T_2 \\
+\dfrac{c_1 \sqrt{T} \left( \frac{1}{2} T + \frac{3}{2} S \right)}{(T + S)^2} & T > T_2
 \end{cases}
 \]
+
+Since \(\mu / T\) of Sutherland's law is largest at \(T = S\), the line with the default \(c_2\) is tangent to Sutherland's curve when \(T_2 = S\) (the default). Then \(d\mu/dT\) is continuous at \(T_2\) as well; for \(T_2 \neq S\) it has a kink there. At \(T_1\), \(d\mu/dT\) steps from 0 to \(c_2\). The linear branch includes both switch temperatures, so at exactly \(T_1\) and \(T_2\) the derivative returned is \(c_2\).
 
 ## Sutherland's Law with Low-Temperature Correction Blended (LTC-blended) {#sutherland_blended}
 
-Smoother transition using 8th-order polynomial blending. This avoids discontinuities in the derivative that can cause numerical issues:
+Smoother transition using a degree-7 polynomial blend in \(T/S\). This avoids discontinuities in the derivative that can cause numerical issues:
 
 \[
 \mu(T) = \begin{cases}
-C_0 T & T < T_1 \\
-a_0 \sum_{i=1}^{8} a_i \frac{T^{8-i}}{S^{8-i}} & T_1 \leq T \leq T_2 \\
-\mu_{\text{ref}} \left( \frac{T}{T_{\text{ref}}} \right)^{3/2} \frac{T_{\text{ref}} + S}{T + S} & T > T_2
+c_2 T & T \leq T_1 \\
+a_0 \sum_{i=1}^{8} a_i \frac{T^{8-i}}{S^{8-i}} & T_1 < T \leq T_2 \\
+\dfrac{c_1 T^{3/2}}{T + S} & T > T_2
 \end{cases}
 \]
 
-where:
+where (defaults; `c1`, `c2` and `S` can be set as parameters):
 
-- \(\mu_{\text{ref}} = 1.716 \times 10^{-5}\) kg/(m·s)
-- \(T_{\text{ref}} = 273.15\) K
+- \(c_1 = 1.458 \times 10^{-6}\) kg/(m·s·K\(^{1/2}\))
 - \(S = 110.4\) K
-- \(C_0 = 6.93873 \times 10^{-8}\) kg/(m·s·K)
+- \(c_2 = c_1 \sqrt{S} / (2 S) = 6.9381389247 \times 10^{-8}\) kg/(m·s·K)
 - \(T_1 = 100\) K
 - \(T_2 = 130\) K
+
+The default \(c_2\) is the slope of the line through the origin that is tangent to Sutherland's curve at \(T = S\) (the same value as the default of the [LTC model](#sutherland_ltc)). The blend polynomial matches \(\mu\) and its first three derivatives of that line at \(T_1\) and of Sutherland's law at \(T_2\), so with the default \(c_2\), \(\mu\) and \(d\mu/dT\) are continuous at both switch temperatures up to the rounding of the stored coefficients (about \(10^{-7}\) relative). The coefficients are fixed numbers for the default \(c_1\) and \(S\): other values break continuity at \(T_1\) and \(T_2\), and an explicit `c2` (used as given) breaks it at \(T_1\).
 
 Polynomial coefficients:
 
@@ -98,7 +103,7 @@ Polynomial coefficients:
 | 7 | \(-323.4667180557399\) |
 | 8 | \(45.8157988617632\) |
 
-The temperature derivative in the polynomial region (\(T_1 \leq T \leq T_2\)) is:
+The temperature derivative in the polynomial region (\(T_1 < T \leq T_2\)) is:
 
 \[
 \frac{d\mu}{dT} = \frac{a_0}{S} \sum_{i=1}^{7} (8-i) \, a_i \left( \frac{T}{S} \right)^{7-i}

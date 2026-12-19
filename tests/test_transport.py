@@ -6,6 +6,8 @@ tests for transport models (viscosity laws)
 # load necessary modules
 # --------------------------------------------------
 
+import math
+
 import pytest
 
 from flow_state.transport import (
@@ -190,11 +192,103 @@ class TestSutherlandLowTemp:
         """check continuity at T2 boundary"""
         model = SutherlandLowTemp.air()
 
-        mu_below = model.mu(model.T2 - 0.01)
-        mu_above = model.mu(model.T2 + 0.01)
+        # T2 itself belongs to the linear branch, the next float above it to
+        # the Sutherland branch; stepping one float isolates a jump from the
+        # slope of mu (over 2e-9 K, mu itself changes by ~2e-11 relative)
+        T_above = math.nextafter(model.T2, math.inf)
+        mu_below = model.mu(model.T2)
+        mu_above = model.mu(T_above)
 
-        # should be nearly continuous
-        assert abs(mu_above - mu_below) / mu_below < 0.01
+        # should be continuous to round-off
+        assert abs(mu_above - mu_below) / mu_below < 1e-12
+
+    def test_continuity_at_T1(self) -> None:
+        """check continuity at T1 boundary"""
+        model = SutherlandLowTemp.air()
+
+        # the next float below T1 belongs to the constant branch,
+        # T1 itself to the linear branch
+        T_below = math.nextafter(model.T1, -math.inf)
+        mu_below = model.mu(T_below)
+        mu_above = model.mu(model.T1)
+
+        # should be continuous to round-off
+        assert abs(mu_above - mu_below) / mu_below < 1e-12
+
+    def test_default_c2_from_continuity(self) -> None:
+        """default c2 is the slope that makes mu continuous at T2"""
+        model = SutherlandLowTemp.air()
+
+        # c2 * T2 = c1 * T2**1.5 / (T2 + S)
+        c2_expected = model.c1 * math.sqrt(model.T2) / (model.T2 + model.S)
+
+        # equal to machine precision (pytest.approx would add abs=1e-12,
+        # far larger than c2 itself, so compare the relative difference)
+        assert abs(model.c2 - c2_expected) / c2_expected < 1e-15
+        assert model.c2 == pytest.approx(6.9381389247e-8, rel=1e-10, abs=0.0)
+
+    def test_default_c2_follows_user_parameters(self) -> None:
+        """without c2, continuity at T2 holds for user c1, S and T2"""
+        model = SutherlandLowTemp(c1=1.5e-6, S=120.0, T2=100.0)
+
+        # linear branch at T2 against Sutherland branch just above it
+        T_above = math.nextafter(model.T2, math.inf)
+        mu_below = model.mu(model.T2)
+        mu_above = model.mu(T_above)
+
+        assert abs(mu_above - mu_below) / mu_below < 1e-12
+
+    def test_user_c2_used_as_given(self) -> None:
+        """an explicit c2 is used as given, even if it breaks continuity"""
+        c2_user = 7.0e-8
+        model = SutherlandLowTemp(c2=c2_user)
+        model_from_factory = get_transport_model("sutherland_low_temp", c2=c2_user)
+
+        # stored and used unchanged
+        assert model.c2 == c2_user
+        assert model_from_factory.c2 == c2_user
+        assert model.mu(75.0) == c2_user * 75.0
+        assert model.dmudt(75.0) == c2_user
+
+    def test_dmudt_switch_points(self) -> None:
+        """dmudt at T1 and T2 returns the linear branch value c2"""
+        model = SutherlandLowTemp.air()
+
+        assert model.dmudt(model.T1) == model.c2
+        assert model.dmudt(model.T2) == model.c2
+
+    def test_dmudt_continuous_at_T2(self) -> None:
+        """with T2 = S, the default line is tangent to Sutherland at T2"""
+        model = SutherlandLowTemp.air()
+
+        # Sutherland derivative just above T2 against the linear slope c2
+        T_above = math.nextafter(model.T2, math.inf)
+        dmudt_above = model.dmudt(T_above)
+
+        assert abs(dmudt_above - model.c2) / model.c2 < 1e-12
+
+    @pytest.mark.parametrize(
+        ("temp", "branch"),
+        [
+            (20.0, "constant"),
+            (75.0, "linear"),
+            (300.0, "sutherland"),
+        ],
+    )
+    def test_dmudt_matches_finite_difference(self, temp: float, branch: str) -> None:
+        """dmudt matches a central difference of mu on each branch"""
+        model = SutherlandLowTemp.air()
+
+        # central difference with a step well inside each branch
+        step = 1.0e-3
+        mu_plus = model.mu(temp + step)
+        mu_minus = model.mu(temp - step)
+        dmudt_fd = (mu_plus - mu_minus) / (2.0 * step)
+
+        # tolerance relative to c2, the scale of dmu/dT on all branches
+        # (the constant branch has dmu/dT = 0, so a pure relative check fails)
+        dmudt_exact = model.dmudt(temp)
+        assert abs(dmudt_exact - dmudt_fd) < 1e-7 * model.c2, branch
 
 
 # --------------------------------------------------
@@ -240,6 +334,47 @@ class TestSutherlandBlended:
         # should be monotonically increasing
         for i in range(1, len(mus)):
             assert mus[i] > mus[i - 1]
+
+    def test_default_c2_tangent_slope(self) -> None:
+        """default c2 is the slope of the line tangent to Sutherland at T = S"""
+        model = SutherlandBlended.air()
+
+        # c2 = c1 * sqrt(S) / (2 * S), the same value as the
+        # low-temperature model's default (there T2 = S)
+        c2_expected = model.c1 * math.sqrt(model.S) / (2.0 * model.S)
+
+        # equal to machine precision (pytest.approx would add abs=1e-12,
+        # far larger than c2 itself, so compare the relative difference)
+        assert abs(model.c2 - c2_expected) / c2_expected < 1e-15
+        assert model.c2 == SutherlandLowTemp.air().c2
+
+    @pytest.mark.parametrize("T_switch", [100.0, 130.0])
+    def test_continuity_at_switch(self, T_switch: float) -> None:
+        """mu and dmudt are continuous at 100 K and 130 K"""
+        model = SutherlandBlended.air()
+
+        # T_switch itself belongs to the lower branch,
+        # the next float above it to the upper branch
+        T_above = math.nextafter(T_switch, math.inf)
+        mu_below = model.mu(T_switch)
+        mu_above = model.mu(T_above)
+        dmudt_below = model.dmudt(T_switch)
+        dmudt_above = model.dmudt(T_above)
+
+        # continuous up to the rounding of the stored polynomial
+        # coefficients (about 1e-7 relative)
+        assert abs(mu_above - mu_below) / mu_below < 1e-6
+        assert abs(dmudt_above - dmudt_below) / dmudt_below < 1e-6
+
+    def test_user_c2_used_as_given(self) -> None:
+        """an explicit c2 is used as given, even if it breaks continuity"""
+        c2_user = 7.0e-8
+        model = SutherlandBlended(c2=c2_user)
+
+        # stored and used unchanged on the linear branch
+        assert model.c2 == c2_user
+        assert model.mu(80.0) == c2_user * 80.0
+        assert model.dmudt(80.0) == c2_user
 
 
 # --------------------------------------------------

@@ -1,7 +1,12 @@
+from pathlib import Path
+
 import matplotlib.pyplot as plt
 import numpy as np
 
 import flow_state
+
+# figures go to docs/assets (scripts/ is one level below the repo root)
+ASSETS_DIR = Path(__file__).resolve().parent.parent / "docs" / "assets"
 
 #set up the font size for the plots
 plt.rcParams.update({'font.size': 12})
@@ -71,6 +76,6 @@ for i in range(len(latitudes)):
 
 
 plt.tight_layout()
-plt.savefig('atmosphere_density_comparison.png', dpi = 300)
+plt.savefig(ASSETS_DIR / 'atmosphere_dens_comparison.png', dpi = 300)
 plt.show()
 

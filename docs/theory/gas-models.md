@@ -7,12 +7,12 @@
 | Model | Class | Valid Range | Real-Gas Effects |
 |-------|-------|-------------|------------------|
 | [Perfect Gas](#perfect-gas) | `PerfectGas` | All | None (constant γ, R) |
-| [Park](#park) | `ParkGas` | ~800–2500 K | Vibrational excitation |
+| [Park](#park) | `ParkAir` | ~800–2500 K | Vibrational excitation |
 | [Equilibrium Air](#equilibrium-air) | `EquilibriumAir` | 300–15000 K | Vibration, dissociation, ionization |
 
 ## Perfect Gas
 
-Constant \(\gamma\) and \(R\). Uses the ideal gas law \(p = \rho R T\).
+Constant \(\gamma\) and \(R\). Uses the ideal gas law \(p = \rho R T\). Air: \(\gamma = 1.4\), \(R = R^*/\mathcal{M}_0 = 287.0531\) J/(kg·K) (see [Gas Properties](gas-properties.md)).
 
 Use when temperatures are below ~800 K or when real-gas effects are negligible.
 
@@ -50,7 +50,7 @@ The effective gas constant increases with dissociation (lower average molecular 
 R_{\text{eff}}(T, p) = Z(T, p) \cdot R_{\text{cold}}
 \]
 
-where \(Z\) is the compressibility factor from curve fits.
+where \(Z\) is the compressibility factor from curve fits and \(R_{\text{cold}} = R^*/\mathcal{M}_0 = 287.0531\) J/(kg·K), the gas constant of undissociated air (\(Z = 1\)).
 
 Valid range: 300 K < T < 15000 K, 10⁻⁴ atm < p < 100 atm.
 

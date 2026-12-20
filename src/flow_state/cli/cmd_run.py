@@ -26,6 +26,14 @@ logger = logging.getLogger(__name__)
 # --------------------------------------------------
 def cmd_run(
     mach: Annotated[float | None, typer.Option("--mach", "-m", help="Mach number")] = None,
+    uvel: Annotated[
+        float | None,
+        typer.Option("--uvel", help="Velocity (default: m/s)"),
+    ] = None,
+    uvel_unit: Annotated[
+        str | None,
+        typer.Option("--uvel-unit", help="Velocity unit (m/s, ft/s, kts, mph, kph)"),
+    ] = None,
     pres_stag: Annotated[
         float | None,
         typer.Option("--pres-stag", help="Stagnation pressure (default: Pa)"),
@@ -40,7 +48,7 @@ def cmd_run(
     ] = None,
     altitude: Annotated[
         float | None,
-        typer.Option("--altitude", "-a", help="Altitude (default: m)"),
+        typer.Option("--altitude", "-a", help="Geometric altitude (default: m)"),
     ] = None,
     altitude_unit: Annotated[
         str | None,
@@ -80,7 +88,8 @@ def cmd_run(
         typer.Option(
             "--config",
             "-c",
-            help="Input config file (TOML). Ignored if direct options provided.",
+            help="Input config file (TOML); not combined with direct flow inputs. "
+            "Defaults to flow_config.toml when no flow inputs are given.",
         ),
     ] = None,
     output: Annotated[
@@ -102,14 +111,76 @@ def cmd_run(
 ) -> None:
     """Compute a flow state from direct options or a configuration file."""
 
-    # check: direct options on the command line take precedence over a config file
-    has_direct_options = any([mach, pres_stag, temp_stag, altitude, pres, temp, re1])
+    # flow inputs given on the command line, by option name (compared with
+    # None, so a value of 0, such as --altitude 0, counts as given)
+    direct_inputs = {
+        "--mach": mach,
+        "--uvel": uvel,
+        "--pres-stag": pres_stag,
+        "--temp-stag": temp_stag,
+        "--altitude": altitude,
+        "--pres": pres,
+        "--temp": temp,
+        "--re1": re1,
+    }
+    given_inputs = []
+    for flag, value in direct_inputs.items():
+        if value is not None:
+            given_inputs.append(flag)
+    has_direct_options = len(given_inputs) > 0
+
+    # without flow inputs on the command line, they come from the config file
+    config_path = config if config else Path(DEFAULT_CONFIG)
+
+    # check: a unit option needs its value (a unit alone would be ignored)
+    unit_options = [
+        ("--uvel-unit", uvel_unit, "--uvel", uvel),
+        ("--pres-stag-unit", pres_stag_unit, "--pres-stag", pres_stag),
+        ("--altitude-unit", altitude_unit, "--altitude", altitude),
+        ("--pres-unit", pres_unit, "--pres", pres),
+        ("--temp-unit", temp_unit, "--temp", temp),
+    ]
+    units_without_value = []
+    for unit_flag, unit_value, value_flag, value in unit_options:
+        if unit_value is not None and value is None:
+            units_without_value.append(f"{unit_flag} without {value_flag}")
+    if units_without_value:
+        typer.echo(f"error: {', '.join(units_without_value)}", err=True)
+        raise typer.Exit(1)
+
+    # check: an explicit config file and flow inputs on the command line
+    # exclude each other (one of them would be ignored)
+    if config is not None and has_direct_options:
+        typer.echo(
+            f"error: --config cannot be combined with {', '.join(given_inputs)}; "
+            "give the flow inputs in the file or on the command line",
+            err=True,
+        )
+        raise typer.Exit(1)
+
+    # check: with a config file, the gas, atmosphere and reference length
+    # belong in the file (on the command line they would be ignored)
+    if not has_direct_options:
+        file_options = {"--gas": gas, "--atm": atm, "--lref": lref}
+        conflicting = []
+        for flag, value in file_options.items():
+            if value is not None:
+                conflicting.append(flag)
+        if conflicting:
+            typer.echo(
+                f"error: {', '.join(conflicting)} cannot be combined with the config file "
+                f"{config_path}; set them in the file",
+                err=True,
+            )
+            raise typer.Exit(1)
 
     # build the solver inputs from the direct options given (units as (value, unit) tuples)
     if has_direct_options:
         solve_kwargs: dict[str, object] = {}
         if mach is not None:
             solve_kwargs["mach"] = mach
+        if uvel is not None:
+            solve_kwargs["uvel"] = (uvel, uvel_unit) if uvel_unit else uvel
         if pres_stag is not None:
             solve_kwargs["pres_stag"] = (pres_stag, pres_stag_unit) if pres_stag_unit else pres_stag
         if temp_stag is not None:
@@ -130,8 +201,6 @@ def cmd_run(
             solve_kwargs["lref"] = lref
     else:
         # read the solver inputs from the config file (default: flow_config.toml)
-        config_path = config if config else Path(DEFAULT_CONFIG)
-
         # check: the config exists, otherwise point to `flow-state init`
         if not config_path.exists():
             typer.echo(f"Error: {config_path} not found.", err=True)

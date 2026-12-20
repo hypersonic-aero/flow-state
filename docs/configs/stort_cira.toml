@@ -1,10 +1,15 @@
 # STORT - Sounding Rocket Transition
 # Trajectory point with CIRA-86 atmosphere (mid-latitude summer)
 
+# mach number [-]
 mach = 6.0
+# geometric altitude above sea level [m]
 altitude = 30000
 
 [atmosphere]
+# model name (ussa76, cira86)
 model = "cira86"
+# latitude [deg], -90 to 90 (north positive)
 latitude = 35
+# month of the year, 1 to 12
 month = 7

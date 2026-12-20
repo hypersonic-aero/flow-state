@@ -8,6 +8,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from flow_state.constants import R_AIR
+
 
 # --------------------------------------------------
 # PerfectGas: calorically perfect gas model
@@ -27,7 +29,8 @@ class PerfectGas:
         name: Model identifier
 
     Notes:
-        - For air at standard conditions, gamma = 1.4 and r_gas = 287.05 J/(kg K)
+        - For air at standard conditions, gamma = 1.4 and r_gas = R*/M0 =
+          287.0531 J/(kg K) (U.S. Standard Atmosphere, 1976)
         - Valid for static temp < ~800 K (vibrational excitation negligible)
         - gamma(), cp(), cv(), r_gas() methods take temp and pres for API
           compatibility with temperature/pressure-dependent gas models
@@ -60,10 +63,13 @@ class PerfectGas:
 
         Notes:
             - gamma = 1.4 (diatomic gas approximation)
-            - r_gas = 287.15 J/(kg K) (based on M_air = 28.965 g/mol)
+            - r_gas = R*/M0 = 287.0531 J/(kg K): the gas constant of the U.S.
+              Standard Atmosphere, 1976 (R* = 8.31432e3 J/(kmol K),
+              M0 = 28.9644 kg/kmol), taken from flow_state.constants so the
+              flow state and the atmosphere models use the same value
             - Valid for static temp < ~800 K (vibrational excitation negligible)
         """
-        return cls(_gamma=1.4, _r_gas=287.15, name="air")
+        return cls(_gamma=1.4, _r_gas=R_AIR, name="air")
 
     @classmethod
     def nitrogen(cls) -> PerfectGas:

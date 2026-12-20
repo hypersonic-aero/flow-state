@@ -7,7 +7,6 @@ Compressible flow state calculations for Python.
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.18926470.svg)](https://doi.org/10.5281/zenodo.18926470)
 [![PyPI](https://img.shields.io/pypi/v/flowstate)](https://pypi.org/project/flowstate/)
 [![Docs](https://img.shields.io/badge/docs-zensical-blue)](https://hypersonic-aero.github.io/flow-state/)
-[![Webapp](https://img.shields.io/badge/webapp-streamlit-red)](https://flow-state-calculator.streamlit.app/)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-≥3.11-blue.svg)](https://www.python.org/downloads/)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
@@ -25,8 +24,11 @@ pip install flowstate
 ```python
 from flow_state import solve
 
-# From Mach and altitude
+# From Mach and geometric altitude (US Standard Atmosphere 1976)
 state = solve(mach=2.0, altitude=10000)
+
+# From velocity and geometric altitude
+state = solve(uvel=(3500, "kts"), altitude=(25, "km"))
 
 # From Mach and stagnation conditions (wind tunnel)
 state = solve(mach=6, pres_stag=(140, "psi"), temp_stag=420)
@@ -42,12 +44,12 @@ print(state.pres, state.temp, state.re1)
 
 ```bash
 flow-state init    # Create a config template
-flow-state solve   # Solve from flow_config.toml
+flow-state run     # Compute the flow state from flow_config.toml
 flow-state recover base_flow.hdf5  # Recover flow_conditions.json from HDF5 metadata
 ```
 
-- API Usage: https://hypersonic-aero.github.io/flow-state/user_guide/api_usage/
-- CLI Usage: https://hypersonic-aero.github.io/flow-state/user_guide/cli_usage/
+- API Usage: https://hypersonic-aero.github.io/flow-state/user-guide/basic-usage/
+- CLI Usage: https://hypersonic-aero.github.io/flow-state/user-guide/cli/
 
 ## Documentation
 

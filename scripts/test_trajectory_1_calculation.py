@@ -1,7 +1,12 @@
+from pathlib import Path
+
 import matplotlib.pyplot as plt
 import numpy as np
 
 import flow_state
+
+# figures go to docs/assets (scripts/ is one level below the repo root)
+ASSETS_DIR = Path(__file__).resolve().parent.parent / "docs" / "assets"
 
 # Set parameters
 L_ref = 1.0  # Reference length in meters
@@ -108,5 +113,5 @@ for j in range(len(latitudes)):
         bot_plot.set_ylabel('Percent Error (%) Relative to USSA76')
 
 plt.tight_layout()
-plt.savefig('reynolds_number_comparison.png', dpi=300)
+plt.savefig(ASSETS_DIR / 're1_hifire1.png', dpi=300)
 plt.show()

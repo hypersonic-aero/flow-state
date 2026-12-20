@@ -11,7 +11,13 @@ Some use direct computation, others use iteration (bisection) internally.
 
 from __future__ import annotations
 
+import copy
+import math
 from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
 
 from flow_state.atmosphere import get_atmosphere_model
 from flow_state.core import FlowState
@@ -25,6 +31,23 @@ from flow_state.transport import (
 )
 from flow_state.turbulence import kolmogorov_scales, taylor_scales
 from flow_state.units import convert_length, convert_pressure, convert_temperature, convert_velocity
+
+# --------------------------------------------------
+# constants
+# --------------------------------------------------
+
+# the flow inputs of solve(); error messages list inputs in this order
+SOLVE_INPUTS = ("pres", "temp", "mach", "uvel", "pres_stag", "temp_stag", "altitude", "re1")
+
+# search range of the altitude for a target re1 [m] (geometric): the USSA76
+# layer model, up to where flight in the continuum regime is still common
+ALTITUDE_SEARCH_RANGE = (0.0, 86000.0)
+
+# Mach range searched for a target re1 at given stagnation conditions: the re1
+# peak is found in it, and the default solution lies between the peak and its
+# upper end (the high-Mach side)
+MACH_SEARCH_RANGE = (0.01, 20.0)
+
 
 # --------------------------------------------------
 # helper: resolve atmosphere model from string or callable
@@ -242,12 +265,15 @@ def solve(
     # options
     pr: float | None = None,
     notes: str | None = None,
+    meta: dict[str, Any] | None = None,
 ) -> FlowState:
     """
     Solve for FlowState from any valid combination of inputs.
 
     Automatically selects the appropriate solver based on which inputs
-    are provided. Defaults to air with Sutherland viscosity.
+    are provided. Defaults to air with Sutherland viscosity. The inputs
+    given must be exactly one of the valid sets below; every input given is
+    used, none is ignored.
 
     Dimensional inputs can be specified as:
         - A float in SI units: pres=101325
@@ -259,18 +285,24 @@ def solve(
         - Length/altitude: m, ft, km, mi
         - Velocity: m/s, ft/s, kts, mph, kph
 
-    Valid input combinations:
-        - pres, temp [, mach or uvel]  -> from_mach_pres_temp
+    Valid input sets (INPUT_SETS):
+        - pres, temp                   -> from_pres_temp (at rest, no velocity)
+        - pres, temp, mach             -> from_mach_pres_temp
+        - pres, temp, uvel             -> from_uvel_pres_temp
         - mach, pres_stag, temp_stag   -> from_mach_pres_stag_temp_stag
         - altitude, mach               -> from_mach_altitude_atmosphere
+        - altitude, uvel               -> from_uvel_altitude_atmosphere
         - re1, temp, mach              -> from_re1_temp_mach (solves for pres)
         - re1, pres, mach              -> from_re1_pres_mach (solves for temp)
         - re1, pres_stag, temp_stag    -> from_re1_pres_stag_temp_stag (solves for mach)
-        - re1, mach                    -> from_mach_re1_atmosphere (solves for altitude)
+        - re1, mach, temp_stag         -> from_re1_mach_temp_stag (solves for pres)
+        - re1, mach                    -> from_mach_re1_atmosphere (solves for altitude,
+                                          0 to 86 km)
 
     Examples:
         >>> solve(mach=6, pres_stag=(140, "psi"), temp_stag=420)
         >>> solve(altitude=(30000, "ft"), mach=0.8)
+        >>> solve(altitude=(25, "km"), uvel=1800)
         >>> solve(pres=101325, temp=(25, "C"), mach=2.0)
 
     Args:
@@ -288,13 +320,20 @@ def solve(
         lref: Reference length scale [m] or (value, unit) for turbulence scales (default: 1.0)
         pr: Prandtl number [-]
         notes: Optional notes
+        meta: Optional metadata (case name, date, source, ...), stored
+            unchanged as provenance["meta"] and never read by the solver;
+            JSON values only (strings, numbers, booleans, lists, dicts), so
+            the state can be written with write_json
 
     Returns:
         FlowState with all computed properties including stagnation conditions
         and turbulence scales.
 
     Raises:
-        ValueError: If the input combination is not valid.
+        ValueError: If the inputs are not one of the valid sets: over-specified
+            (a valid set plus more inputs; the message names the set and the
+            extra inputs) or incomplete (no valid set; the message names what
+            is missing for the closest sets and lists all valid sets).
     """
 
     # --------------------------------------------------
@@ -336,6 +375,11 @@ def solve(
         "inputs": {k: tuple_to_list(v) for k, v in raw_inputs.items()},
     }
 
+    # metadata: stored unchanged as provenance["meta"], never read here; a deep
+    # copy, so changing the caller's dict afterwards does not change this state
+    if meta is not None:
+        provenance["meta"] = copy.deepcopy(meta)
+
     # parse values with units
     # note: pres, temp, ... are passed as ValueWithUnit, which can be either a float (assumed SI) or a tuple (value, unit)
     pres = _parse_value(pres, convert_pressure)
@@ -345,6 +389,27 @@ def solve(
     altitude = _parse_value(altitude, convert_length)
     uvel = _parse_value(uvel, convert_velocity)
     lref_si = _parse_value(lref, convert_length)
+
+    # collect the flow inputs in SI units (None for the ones not given)
+    values = {
+        "pres": pres,
+        "temp": temp,
+        "mach": mach,
+        "uvel": uvel,
+        "pres_stag": pres_stag,
+        "temp_stag": temp_stag,
+        "altitude": altitude,
+        "re1": re1,
+    }
+
+    # find the valid input set made of exactly the inputs given; raises a
+    # ValueError naming the extra inputs (over-specified) or the missing ones
+    # (incomplete)
+    given = set()
+    for name, value in values.items():
+        if value is not None:
+            given.add(name)
+    input_set = _find_input_set(frozenset(given))
 
     # resolve gas string to (PerfectGas, default transport) via registry
     # also sets transport to the gas-matched default if caller did not provide one
@@ -363,163 +428,25 @@ def solve(
     if transport is None:
         transport = Sutherland.air()
 
-    # detect which inputs were provided
-    has_pres = pres is not None
-    has_temp = temp is not None
-    has_mach = mach is not None
-    has_uvel = uvel is not None
-    has_pres_stag = pres_stag is not None
-    has_temp_stag = temp_stag is not None
-    has_altitude = altitude is not None
-    has_re1 = re1 is not None
+    # call the builder of the input set with its inputs as keywords, the gas
+    # and transport models and the options; the atmosphere model only for the
+    # builders that use one
+    builder_kwargs: dict[str, Any] = {}
+    for name in input_set.inputs:
+        builder_kwargs[name] = values[name]
+    builder_kwargs["gas"] = gas
+    builder_kwargs["transport"] = transport
+    builder_kwargs["lref"] = lref_si
+    builder_kwargs["pr"] = pr
+    builder_kwargs["notes"] = notes
+    builder_kwargs["provenance"] = provenance
+    if input_set.uses_atmosphere:
+        builder_kwargs["atm"] = atm
 
-    # --------------------------------------------------
-    # dispatch to specific solvers based on input combination
-    # raise ValueError if no valid combination is found and state cannot be computed
-    # --------------------------------------------------
+    # compute the flow state
+    state = input_set.builder(**builder_kwargs)
 
-    # re1 solvers
-    if has_re1:
-        # re1 + temp + mach -> solve for pres
-        if has_temp and has_mach and not has_pres:
-            return from_re1_temp_mach(
-                re1,
-                temp,
-                mach,
-                gas,
-                transport,
-                lref=lref_si,
-                pr=pr,
-                notes=notes,
-                provenance=provenance,
-            )
-        # re1 + pres + mach -> solve for temp
-        if has_pres and has_mach and not has_temp:
-            return from_re1_pres_mach(
-                re1,
-                pres,
-                mach,
-                gas,
-                transport,
-                lref=lref_si,
-                pr=pr,
-                notes=notes,
-                provenance=provenance,
-            )
-        # re1 + pres_stag + temp_stag -> solve for mach
-        if has_pres_stag and has_temp_stag:
-            return from_re1_pres_stag_temp_stag(
-                re1,
-                pres_stag,
-                temp_stag,
-                gas,
-                transport,
-                lref=lref_si,
-                pr=pr,
-                notes=notes,
-                provenance=provenance,
-            )
-        # re1 + mach + temp_stag -> convert stag to static temp, then solve for pres
-        if has_mach and has_temp_stag and not has_pres_stag:
-            return from_re1_mach_temp_stag(
-                re1,
-                mach,
-                temp_stag,
-                gas,
-                transport,
-                lref=lref_si,
-                pr=pr,
-                notes=notes,
-                provenance=provenance,
-            )
-        # re1 + mach -> solve for conditions for standard atmosphere (need to iterate for altitude that yields target re1)
-        if has_mach and not has_altitude and not has_pres and not has_temp:
-            return from_mach_re1_atmosphere(
-                re1,
-                mach,
-                gas,
-                transport,
-                atm=atm,
-                lref=lref_si,
-                pr=pr,
-                notes=notes,
-                provenance=provenance,
-            )
-        # currently unavailable combinations
-        raise ValueError(
-            "Invalid input combination with re1. Valid combinations:\n"
-            "  - re1, temp, mach (solves for pressure)\n"
-            "  - re1, pres, mach (solves for temperature)\n"
-            "  - re1, mach, temp_stag (solves for pressure)\n"
-            "  - re1, pres_stag, temp_stag (solves for Mach)\n"
-            "  - re1, mach (solves for altitude)"
-        )
-    # altitude solver
-    if has_altitude:
-        # altitude + mach -> solve for static conditions
-        if has_mach:
-            return from_mach_altitude_atmosphere(
-                altitude,
-                mach,
-                gas,
-                transport,
-                atm=atm,
-                lref=lref_si,
-                pr=pr,
-                notes=notes,
-                provenance=provenance,
-            )
-        # currently unavailable combinations
-        raise ValueError("altitude requires mach to be specified.")
-
-    # stagnation solvers
-    if has_pres_stag or has_temp_stag:
-        # stagnation + mach -> solve for static conditions
-        if has_mach and has_pres_stag and has_temp_stag:
-            return from_mach_pres_stag_temp_stag(
-                mach,
-                pres_stag,
-                temp_stag,
-                gas,
-                transport,
-                lref=lref_si,
-                pr=pr,
-                notes=notes,
-                provenance=provenance,
-            )
-        # currently unavailable combinations
-        raise ValueError("Stagnation conditions require mach, pres_stag, and temp_stag.")
-
-    # static condition solvers
-    if has_pres and has_temp:
-        # compute mach from uvel if needed
-        if has_uvel and not has_mach:
-            a = gas.sound_speed(temp)
-            mach = uvel / a if a > 0 else None
-        return from_mach_pres_temp(
-            mach,
-            pres,
-            temp,
-            gas,
-            transport,
-            lref=lref_si,
-            pr=pr,
-            notes=notes,
-            provenance=provenance,
-        )
-
-    # no valid combination found
-    raise ValueError(
-        "Invalid input combination. Provide one of:\n"
-        "  - pres, temp [, mach or uvel]\n"
-        "  - mach, pres, temp\n"
-        "  - mach, pres_stag, temp_stag\n"
-        "  - altitude, mach\n"
-        "  - re1, temp, mach\n"
-        "  - re1, pres, mach\n"
-        "  - re1, pres_stag, temp_stag\n"
-        "  - re1, mach"
-    )
+    return state
 
 
 # --------------------------------------------------
@@ -557,6 +484,95 @@ def from_mach_pres_temp(
         provenance = {"inputs": {"mach": mach, "pres": pres, "temp": temp}}
     provenance["builder"] = "from_mach_pres_temp"
     return _build_state(pres, temp, mach, None, gas, transport, pr, lref, notes, provenance)
+
+
+# --------------------------------------------------
+# compute the state at rest from pres, temp
+# --------------------------------------------------
+def from_pres_temp(
+    pres: float,
+    temp: float,
+    gas: PerfectGas,
+    transport: TransportModel | None = None,
+    lref: float = 1.0,
+    pr: float | None = None,
+    notes: str | None = None,
+    provenance: dict | None = None,
+) -> FlowState:
+    """
+    Solve FlowState at rest from pressure and temperature.
+
+    Without a velocity the state has no Mach number, Re1, stagnation
+    conditions or turbulence scales; the thermodynamic and transport
+    properties are complete.
+
+    Args:
+        pres: Static pressure [Pa]
+        temp: Static temperature [K]
+        gas: Gas model
+        transport: Optional transport model
+        lref: Reference length scale [m] for turbulence scales
+        pr: Optional Prandtl number [-]
+        notes: Optional notes
+        provenance: Optional provenance dict (passed from solve())
+
+    Returns:
+        FlowState with the static properties.
+    """
+    # record the inputs when called directly, then name this builder
+    if provenance is None:
+        provenance = {"inputs": {"pres": pres, "temp": temp}}
+    provenance["builder"] = "from_pres_temp"
+
+    # build the state without mach or velocity
+    state = _build_state(pres, temp, None, None, gas, transport, pr, lref, notes, provenance)
+
+    return state
+
+
+# --------------------------------------------------
+# compute full state from uvel, pres, temp
+# --------------------------------------------------
+def from_uvel_pres_temp(
+    uvel: float,
+    pres: float,
+    temp: float,
+    gas: PerfectGas,
+    transport: TransportModel | None = None,
+    lref: float = 1.0,
+    pr: float | None = None,
+    notes: str | None = None,
+    provenance: dict | None = None,
+) -> FlowState:
+    """
+    Solve FlowState from velocity, pressure, and temperature.
+
+    The Mach number is uvel / a, with the speed of sound a at the static
+    temperature.
+
+    Args:
+        uvel: Velocity [m/s]
+        pres: Static pressure [Pa]
+        temp: Static temperature [K]
+        gas: Gas model
+        transport: Optional transport model
+        lref: Reference length scale [m] for turbulence scales
+        pr: Optional Prandtl number [-]
+        notes: Optional notes
+        provenance: Optional provenance dict (passed from solve())
+
+    Returns:
+        FlowState with computed properties.
+    """
+    # record the inputs when called directly, then name this builder
+    if provenance is None:
+        provenance = {"inputs": {"uvel": uvel, "pres": pres, "temp": temp}}
+    provenance["builder"] = "from_uvel_pres_temp"
+
+    # build the state from the velocity (the Mach number follows from it)
+    state = _build_state(pres, temp, None, uvel, gas, transport, pr, lref, notes, provenance)
+
+    return state
 
 
 # --------------------------------------------------
@@ -655,6 +671,69 @@ def from_mach_altitude_atmosphere(
         altitude=altitude,
         atmosphere_model=atm_name,
     )
+
+
+# --------------------------------------------------
+# compute full state from altitude, uvel
+# --------------------------------------------------
+def from_uvel_altitude_atmosphere(
+    altitude: float,
+    uvel: float,
+    gas: PerfectGas,
+    transport: TransportModel | None = None,
+    atm: str | Callable = "ussa76",
+    lref: float = 1.0,
+    pr: float | None = None,
+    notes: str | None = None,
+    provenance: dict | None = None,
+) -> FlowState:
+    """
+    Solve FlowState from altitude and velocity.
+
+    The atmosphere model gives pressure and temperature at the altitude; the
+    Mach number is uvel / a, with the speed of sound a of the gas model at
+    that temperature.
+
+    Args:
+        altitude: Geometric altitude [m]
+        uvel: Velocity [m/s]
+        gas: Gas model
+        transport: Optional transport model
+        atm: Atmosphere model - "ussa76", "cira86", or callable (default: "ussa76")
+        lref: Reference length scale [m] for turbulence scales
+        pr: Optional Prandtl number [-]
+        notes: Optional notes
+        provenance: Optional provenance dict (passed from solve())
+
+    Returns:
+        FlowState at the specified altitude and velocity.
+    """
+    # pressure and temperature of the atmosphere at the altitude
+    atm_model, atm_name = _resolve_atmosphere(atm)
+    atm_state = atm_model(altitude)
+
+    # record the inputs when called directly, then name this builder
+    if provenance is None:
+        provenance = {"inputs": {"altitude": altitude, "uvel": uvel}}
+    provenance["builder"] = "from_uvel_altitude_atmosphere"
+
+    # build the state from the velocity (the Mach number follows from it)
+    state = _build_state(
+        atm_state.pres,
+        atm_state.temp,
+        None,
+        uvel,
+        gas,
+        transport,
+        pr,
+        lref,
+        notes,
+        provenance,
+        altitude=altitude,
+        atmosphere_model=atm_name,
+    )
+
+    return state
 
 
 # --------------------------------------------------
@@ -793,12 +872,16 @@ def from_re1_mach_temp_stag(
 
     if provenance is None:
         provenance = {"inputs": {"re1": re1, "mach": mach, "temp_stag": temp_stag}}
-    provenance["builder"] = "from_re1_mach_temp_stag"
 
     # delegate to re1+temp+mach solver
-    return from_re1_temp_mach(
+    state = from_re1_temp_mach(
         re1, temp, mach, gas, transport, lref=lref, pr=pr, notes=notes, provenance=provenance
     )
+
+    # name this builder: the delegate wrote its own name into the shared provenance
+    state.provenance["builder"] = "from_re1_mach_temp_stag"
+
+    return state
 
 
 # --------------------------------------------------
@@ -810,7 +893,7 @@ def from_re1_pres_stag_temp_stag(
     temp_stag: float,
     gas: PerfectGas,
     transport: TransportModel,
-    mach_bounds: tuple[float, float] = (0.01, 20.0),
+    mach_bounds: tuple[float, float] | None = None,
     tol: float = 1e-10,
     lref: float = 1.0,
     pr: float | None = None,
@@ -820,7 +903,14 @@ def from_re1_pres_stag_temp_stag(
     """
     Solve FlowState from target Re1 and stagnation conditions.
 
-    Finds the Mach number that yields the target unit Reynolds number.
+    Finds the Mach number that yields the target unit Reynolds number. At
+    fixed stagnation conditions re1 rises from zero at low Mach (no velocity),
+    peaks, and falls back towards zero at high Mach (the static density and
+    temperature drop), so a target below the peak is reached at two Mach
+    numbers. By default the solver finds the peak on MACH_SEARCH_RANGE (Mach
+    0.01 to 20) and returns the solution on the high-Mach side of it, the
+    wind-tunnel case; ``mach_bounds`` searches another range instead, such as
+    the low-Mach side.
 
     Args:
         re1: Target unit Reynolds number [1/m]
@@ -828,7 +918,9 @@ def from_re1_pres_stag_temp_stag(
         temp_stag: Stagnation temperature [K]
         gas: Gas model
         transport: Transport model (required for Re1)
-        mach_bounds: Search range for Mach number [-]
+        mach_bounds: Mach search range [-]; re1 minus the target must change
+            sign between its ends. Default None: from the re1 peak to the upper
+            end of MACH_SEARCH_RANGE (the high-Mach side).
         tol: Convergence tolerance
         lref: Reference length scale [m] for turbulence scales
         pr: Optional Prandtl number [-]
@@ -837,23 +929,125 @@ def from_re1_pres_stag_temp_stag(
 
     Returns:
         FlowState with Mach solved from target Re1.
+
+    Raises:
+        ValueError: If the target is above the largest re1 of the stagnation
+            conditions (the message names that peak and its Mach number), or
+            is not reached on the search range.
     """
     # cache gas properties (constant for perfect gas at fixed stagnation conditions)
     gamma = gas.gamma(temp_stag, pres_stag)
     r_gas = gas.r_gas(temp_stag, pres_stag)
 
-    def residual(mach: float) -> float:
+    # unit Reynolds number at one Mach number, for these stagnation conditions
+    def re1_at(mach: float) -> float:
         static = stag_to_stat(mach, pres_stag, temp_stag, gamma=gamma, r_gas=r_gas)
-        return _compute_re1(static.pres, static.temp, mach, gas, transport) - re1
+        return _compute_re1(static.pres, static.temp, mach, gas, transport)
 
-    mach = bisect(residual, mach_bounds[0], mach_bounds[1], rel_tol=tol)
+    def residual(mach: float) -> float:
+        return re1_at(mach) - re1
+
+    # search range: the one given, or the high-Mach side of the re1 peak
+    if mach_bounds is None:
+        mach_peak, re1_peak = _find_re1_peak(re1_at, MACH_SEARCH_RANGE)
+
+        # check: a target above the peak is reached at no Mach number
+        if re1 > re1_peak:
+            raise ValueError(
+                f"re1 = {re1:.4g} 1/m is above the largest re1 at pres_stag = "
+                f"{pres_stag:.6g} Pa and temp_stag = {temp_stag:.6g} K: "
+                f"{re1_peak:.4g} 1/m at Mach {mach_peak:.4g}"
+            )
+        mach_low = mach_peak
+        mach_high = MACH_SEARCH_RANGE[1]
+    else:
+        mach_low, mach_high = mach_bounds
+
+    # check: bisection needs the target between the re1 values at the two ends
+    re1_low = re1_at(mach_low)
+    re1_high = re1_at(mach_high)
+    if not min(re1_low, re1_high) <= re1 <= max(re1_low, re1_high):
+        raise ValueError(
+            f"re1 = {re1:.4g} 1/m is not reached between Mach {mach_low:.4g} and "
+            f"{mach_high:.4g} at pres_stag = {pres_stag:.6g} Pa and temp_stag = "
+            f"{temp_stag:.6g} K: re1 runs from {re1_low:.4g} to {re1_high:.4g} 1/m there"
+        )
+
+    # solve for the Mach number, then the static state
+    mach = bisect(residual, mach_low, mach_high, rel_tol=tol)
     static = stag_to_stat(mach, pres_stag, temp_stag, gamma=gamma, r_gas=r_gas)
     if provenance is None:
         provenance = {"inputs": {"re1": re1, "pres_stag": pres_stag, "temp_stag": temp_stag}}
     provenance["builder"] = "from_re1_pres_stag_temp_stag"
-    return _build_state(
+    state = _build_state(
         static.pres, static.temp, mach, None, gas, transport, pr, lref, notes, provenance
     )
+
+    return state
+
+
+# --------------------------------------------------
+# helper: Mach number of the largest re1 at fixed stagnation conditions
+# --------------------------------------------------
+def _find_re1_peak(
+    re1_at: Callable[[float], float],
+    mach_range: tuple[float, float],
+) -> tuple[float, float]:
+    """
+    Mach number and value of the largest re1 on a Mach range.
+
+    A scan on Mach numbers spaced evenly in log(Mach) finds the grid point
+    with the largest re1; a golden-section search between its two neighbours
+    refines it. The scan keeps the search robust if re1 is not strictly
+    unimodal; the refinement assumes one maximum between the neighbours.
+
+    Args:
+        re1_at: re1 [1/m] as a function of the Mach number.
+        mach_range: Lowest and highest Mach number to search.
+
+    Returns:
+        (mach_peak, re1_peak): the Mach number of the largest re1 and that re1.
+    """
+    # scan: 200 Mach numbers, evenly spaced in log(Mach)
+    mach_grid = np.geomspace(mach_range[0], mach_range[1], 200)
+    re1_grid = []
+    for mach in mach_grid:
+        re1_grid.append(re1_at(float(mach)))
+    i_best = int(np.argmax(re1_grid))
+
+    # bracket: the neighbours of the best grid point (clamped at the range ends)
+    i_low = max(i_best - 1, 0)
+    i_high = min(i_best + 1, len(mach_grid) - 1)
+    mach_a = float(mach_grid[i_low])
+    mach_b = float(mach_grid[i_high])
+
+    # golden-section search: shrink the bracket by 0.618 per step, keeping the
+    # interior point with the larger re1; re1 is flat at its peak, so the Mach
+    # number is resolved only to about the square root of the double precision
+    inv_phi = (math.sqrt(5.0) - 1.0) / 2.0
+    mach_c = mach_b - inv_phi * (mach_b - mach_a)
+    mach_d = mach_a + inv_phi * (mach_b - mach_a)
+    re1_c = re1_at(mach_c)
+    re1_d = re1_at(mach_d)
+    while (mach_b - mach_a) > 1e-8 * mach_b:
+        if re1_c > re1_d:
+            mach_b = mach_d
+            mach_d = mach_c
+            re1_d = re1_c
+            mach_c = mach_b - inv_phi * (mach_b - mach_a)
+            re1_c = re1_at(mach_c)
+        else:
+            mach_a = mach_c
+            mach_c = mach_d
+            re1_c = re1_d
+            mach_d = mach_a + inv_phi * (mach_b - mach_a)
+            re1_d = re1_at(mach_d)
+
+    # peak: the middle of the final bracket
+    mach_peak = 0.5 * (mach_a + mach_b)
+    re1_peak = re1_at(mach_peak)
+
+    return mach_peak, re1_peak
 
 
 # --------------------------------------------------
@@ -865,7 +1059,7 @@ def from_mach_re1_atmosphere(
     gas: PerfectGas,
     transport: TransportModel,
     atm: str | Callable = "ussa76",
-    altitude_bounds: tuple[float, float] = (0.0, 47000.0),
+    altitude_bounds: tuple[float, float] = ALTITUDE_SEARCH_RANGE,
     tol: float = 1e-10,
     lref: float = 1.0,
     pr: float | None = None,
@@ -883,7 +1077,8 @@ def from_mach_re1_atmosphere(
         gas: Gas model
         transport: Transport model (required for Re1)
         atm: Atmosphere model - "ussa76", "cira86", or callable (default: "ussa76")
-        altitude_bounds: Search range for altitude [m]
+        altitude_bounds: Search range for the geometric altitude [m]
+            (default: 0 to 86 km, ALTITUDE_SEARCH_RANGE)
         tol: Convergence tolerance
         lref: Reference length scale [m] for turbulence scales
         pr: Optional Prandtl number [-]
@@ -892,14 +1087,35 @@ def from_mach_re1_atmosphere(
 
     Returns:
         FlowState with altitude solved from target Re1.
+
+    Raises:
+        ValueError: If the target re1 is not reached within altitude_bounds;
+            the message gives the range and the re1 at its ends.
     """
     atm_model, atm_name = _resolve_atmosphere(atm)
 
-    def residual(altitude: float) -> float:
+    # unit Reynolds number at one altitude of the atmosphere model
+    def re1_at(altitude: float) -> float:
         atm = atm_model(altitude)
-        return _compute_re1(atm.pres, atm.temp, mach, gas, transport) - re1
+        return _compute_re1(atm.pres, atm.temp, mach, gas, transport)
 
-    altitude = bisect(residual, altitude_bounds[0], altitude_bounds[1], rel_tol=tol)
+    def residual(altitude: float) -> float:
+        return re1_at(altitude) - re1
+
+    # check: bisection needs the target between the re1 values at the two ends
+    # of the search range (re1 falls with altitude through the whole range)
+    z_low, z_high = altitude_bounds
+    re1_low = re1_at(z_low)
+    re1_high = re1_at(z_high)
+    if not min(re1_low, re1_high) <= re1 <= max(re1_low, re1_high):
+        raise ValueError(
+            f"re1 = {re1:.4g} 1/m at Mach {mach:g} is not reached between "
+            f"{z_low / 1000.0:g} and {z_high / 1000.0:g} km (geometric) in the "
+            f"{atm_name} atmosphere: re1 runs from {re1_low:.4g} 1/m at "
+            f"{z_low / 1000.0:g} km to {re1_high:.4g} 1/m at {z_high / 1000.0:g} km"
+        )
+
+    altitude = bisect(residual, z_low, z_high, rel_tol=tol)
     atm = atm_model(altitude)
     if provenance is None:
         provenance = {"inputs": {"re1": re1, "mach": mach}}
@@ -918,3 +1134,206 @@ def from_mach_re1_atmosphere(
         altitude=altitude,
         atmosphere_model=atm_name,
     )
+
+
+# --------------------------------------------------
+# registry: the valid input sets of solve()
+# --------------------------------------------------
+@dataclass(frozen=True, slots=True)
+class InputSet:
+    """
+    A valid set of solve() inputs and the builder that computes the state.
+
+    Attributes:
+        inputs: The solve() inputs of the set, in the order messages name them.
+            solve() passes each one to the builder as a keyword argument.
+        builder: The function that computes the flow state from the inputs.
+        uses_atmosphere: True if the builder takes the atmosphere model ``atm``.
+    """
+
+    inputs: tuple[str, ...]
+    builder: Callable[..., FlowState]
+    uses_atmosphere: bool = False
+
+
+# every valid input set, one builder each; any other combination of inputs
+# raises in solve(), so no input is ever ignored. A new set needs a builder
+# whose input arguments have the names of the solve() inputs.
+_INPUT_SET_LIST = (
+    # static state: at rest, with the Mach number, or with the velocity
+    InputSet(("pres", "temp"), from_pres_temp),
+    InputSet(("pres", "temp", "mach"), from_mach_pres_temp),
+    InputSet(("pres", "temp", "uvel"), from_uvel_pres_temp),
+    # stagnation state and Mach number (wind tunnel)
+    InputSet(("mach", "pres_stag", "temp_stag"), from_mach_pres_stag_temp_stag),
+    # flight: altitude in an atmosphere model, with the Mach number or the velocity
+    InputSet(("altitude", "mach"), from_mach_altitude_atmosphere, uses_atmosphere=True),
+    InputSet(("altitude", "uvel"), from_uvel_altitude_atmosphere, uses_atmosphere=True),
+    # target unit Reynolds number: the builder solves for the quantity not given
+    InputSet(("re1", "temp", "mach"), from_re1_temp_mach),
+    InputSet(("re1", "pres", "mach"), from_re1_pres_mach),
+    InputSet(("re1", "pres_stag", "temp_stag"), from_re1_pres_stag_temp_stag),
+    InputSet(("re1", "mach", "temp_stag"), from_re1_mach_temp_stag),
+    InputSet(("re1", "mach"), from_mach_re1_atmosphere, uses_atmosphere=True),
+)
+
+# lookup by the set of input names (order does not matter)
+INPUT_SETS: dict[frozenset[str], InputSet] = {}
+for _input_set in _INPUT_SET_LIST:
+    INPUT_SETS[frozenset(_input_set.inputs)] = _input_set
+
+
+# --------------------------------------------------
+# helper: find the input set, or explain why there is none
+# --------------------------------------------------
+def _find_input_set(given: frozenset[str]) -> InputSet:
+    """
+    Find the valid input set made of exactly the given inputs.
+
+    Args:
+        given: Names of the solve() inputs that were given.
+
+    Returns:
+        The matching InputSet.
+
+    Raises:
+        ValueError: If the inputs contain a valid set plus more inputs
+            (over-specified) or contain no valid set (incomplete).
+    """
+    # look up the exact set
+    input_set = INPUT_SETS.get(given)
+
+    # no exact match: over-specified if a valid set lies within the inputs,
+    # incomplete otherwise
+    if input_set is None:
+        largest = _largest_sets_within(given)
+        if largest:
+            message = _over_specified_message(given, largest)
+        else:
+            message = _incomplete_message(given)
+        raise ValueError(message)
+
+    return input_set
+
+
+def _ordered(names: frozenset[str] | set[str]) -> list[str]:
+    """Input names in the order of SOLVE_INPUTS."""
+
+    # keep the names given, in the order of the solve() signature
+    ordered = []
+    for name in SOLVE_INPUTS:
+        if name in names:
+            ordered.append(name)
+
+    return ordered
+
+
+def _largest_sets_within(given: frozenset[str]) -> list[InputSet]:
+    """
+    The valid sets whose inputs were all given, without those inside another.
+
+    Args:
+        given: Names of the solve() inputs that were given.
+
+    Returns:
+        The largest valid sets within the given inputs, in registry order
+        (empty if none lies within them).
+    """
+    # every valid set whose inputs were all given
+    within = []
+    for names in INPUT_SETS:
+        if names <= given:
+            within.append(names)
+
+    # keep a set unless it lies inside another one found (pres + temp inside
+    # pres + temp + mach), so the message names the sets the user most likely meant
+    largest = []
+    for names in within:
+        inside_another = False
+        for other in within:
+            if names < other:
+                inside_another = True
+                break
+        if not inside_another:
+            largest.append(INPUT_SETS[names])
+
+    return largest
+
+
+def _over_specified_message(given: frozenset[str], largest: list[InputSet]) -> str:
+    """
+    Error message for inputs that contain a valid set plus more inputs.
+
+    Args:
+        given: Names of the solve() inputs that were given.
+        largest: The largest valid sets within them.
+
+    Returns:
+        One line naming the inputs, then one line per valid set with the
+        extra inputs given beside it.
+    """
+    # header: all inputs given
+    lines = ["over-specified inputs: " + " + ".join(_ordered(given))]
+
+    # each valid set found, and what was given beyond it
+    for input_set in largest:
+        extra = given - frozenset(input_set.inputs)
+        set_name = " + ".join(input_set.inputs)
+        extra_names = ", ".join(_ordered(extra))
+        lines.append(f"  {set_name} already set the state; also given: {extra_names}")
+
+    message = "\n".join(lines)
+
+    return message
+
+
+def _incomplete_message(given: frozenset[str]) -> str:
+    """
+    Error message for inputs that contain no valid set.
+
+    The closest sets are those that need the fewest inputs removed, and then
+    the fewest added.
+
+    Args:
+        given: Names of the solve() inputs that were given.
+
+    Returns:
+        The inputs given, what is missing (and what to remove) for the closest
+        valid sets, and the list of all valid sets.
+    """
+    # rank every valid set by (inputs to remove, inputs to add); keep the best
+    best_rank = None
+    closest = []
+    for names, input_set in INPUT_SETS.items():
+        rank = (len(given - names), len(names - given))
+        if best_rank is None or rank < best_rank:
+            best_rank = rank
+            closest = [input_set]
+        elif rank == best_rank:
+            closest.append(input_set)
+
+    # header and closest sets (no closest sets when nothing was given)
+    if given:
+        lines = ["incomplete inputs: " + " + ".join(_ordered(given)), "closest valid sets:"]
+        for input_set in closest:
+            names = frozenset(input_set.inputs)
+            missing = []
+            for name in input_set.inputs:
+                if name not in given:
+                    missing.append(name)
+            extra = _ordered(given - names)
+            line = "  " + " + ".join(input_set.inputs) + ": missing " + ", ".join(missing)
+            if extra:
+                line = line + "; remove " + ", ".join(extra)
+            lines.append(line)
+    else:
+        lines = ["no flow inputs given"]
+
+    # all valid sets
+    lines.append("valid input sets:")
+    for input_set in _INPUT_SET_LIST:
+        lines.append("  " + " + ".join(input_set.inputs))
+
+    message = "\n".join(lines)
+
+    return message

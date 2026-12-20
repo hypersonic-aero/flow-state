@@ -1,102 +1,88 @@
 # FlowState
 
-The `FlowState` class is a frozen dataclass representing a complete compressible flow state.
-
-## Overview
+`FlowState` is the dataclass that holds a complete compressible flow state, in SI units. `solve()` and every builder return one.
 
 ```python
 from flow_state import FlowState
 ```
 
-`FlowState` objects are returned by all solver functions. They are immutable (frozen) to ensure consistency of the computed properties.
+## Fields
 
-## Class Definition
+### Models
 
-```python
-class FlowState:
-    """Frozen dataclass representing a complete flow state."""
-    # static conditions
-    pres: float           # Static pressure [Pa]
-    temp: float           # Static temperature [K]
-    dens: float           # Density [kg/m^3]
-    a: float              # Speed of sound [m/s]
-    
-    # flow kinematics
-    mach: float           # Mach number [-]
-    uvel: float           # Velocity [m/s]
-    
-    # transport
-    mu: float       # Dynamic viscosity [Pa-s]
-    nu: float       # Kinematic viscosity [m^2/s]
-    re1: float            # Unit Reynolds number [1/m]
-    
-    # gas properties
-    gamma: float          # Ratio of specific heats [-]
-    r_gas: float          # Specific gas constant [J/(kg-K)]
-    
-    # stagnation conditions
-    pres_stag: float      # Stagnation pressure [Pa]
-    temp_stag: float      # Stagnation temperature [K]
-    dens_stag: float      # Stagnation density [kg/m^3]
-    
-    # metadata
-    altitude: float | None = None
-    atmosphere_model: str | None = None
-```
-
-## Properties
+| Field | Type | Description |
+|-------|------|-------------|
+| `gas_model` | `str` | Gas model name (`"air"`, `"nitrogen"`, ...) |
+| `transport_model` | `TransportSpec \| None` | Viscosity model and its parameters |
 
 ### Static Conditions
 
-| Property | Type | Description |
-|----------|------|-------------|
+| Field | Type | Description |
+|-------|------|-------------|
 | `pres` | `float` | Static pressure [Pa] |
 | `temp` | `float` | Static temperature [K] |
-| `dens` | `float` | Density [kg/m^3] |
+| `dens` | `float` | Density [kg/m³], from the gas model's equation of state |
 | `a` | `float` | Speed of sound [m/s] |
 
 ### Flow Kinematics
 
-| Property | Type | Description |
-|----------|------|-------------|
-| `mach` | `float` | Mach number |
-| `uvel` | `float` | Velocity [m/s] |
+| Field | Type | Description |
+|-------|------|-------------|
+| `mach` | `float \| None` | Mach number (None for a state at rest) |
+| `uvel` | `float \| None` | Velocity [m/s] (None for a state at rest) |
 
-### Transport Properties
+### Gas and Transport Properties
 
-| Property | Type | Description |
-|----------|------|-------------|
-| `mu` | `float` | Dynamic viscosity [Pa-s] |
-| `nu` | `float` | Kinematic viscosity [m^2/s] |
-| `re1` | `float` | Unit Reynolds number [1/m] |
+| Field | Type | Description |
+|-------|------|-------------|
+| `cp`, `cv` | `float` | Specific heats [J/(kg·K)] |
+| `gamma` | `float` | Ratio of specific heats |
+| `r_gas` | `float` | Specific gas constant [J/(kg·K)]; air: \(R^*/\mathcal{M}_0 = 287.0531\) |
+| `mu` | `float \| None` | Dynamic viscosity [Pa·s] |
+| `nu` | `float \| None` | Kinematic viscosity [m²/s] |
+| `pr` | `float \| None` | Prandtl number |
+| `re1` | `float \| None` | Unit Reynolds number [1/m] |
 
 ### Stagnation Conditions
 
-| Property | Type | Description |
-|----------|------|-------------|
-| `pres_stag` | `float` | Stagnation pressure [Pa] |
-| `temp_stag` | `float` | Stagnation temperature [K] |
-| `dens_stag` | `float` | Stagnation density [kg/m^3] |
+| Field | Type | Description |
+|-------|------|-------------|
+| `pres_stag` | `float \| None` | Stagnation pressure [Pa] |
+| `temp_stag` | `float \| None` | Stagnation temperature [K] |
+| `dens_stag` | `float \| None` | Stagnation density [kg/m³] |
+| `enth_stag` | `float \| None` | Stagnation enthalpy [J/kg] |
 
-### Gas Properties
+### Reference and Turbulence Scales
 
-| Property | Type | Description |
-|----------|------|-------------|
-| `gamma` | `float` | Ratio of specific heats |
-| `r_gas` | `float` | Specific gas constant [J/(kg-K)] |
+| Field | Type | Description |
+|-------|------|-------------|
+| `lref` | `float` | Reference length [m] |
+| `tref` | `float \| None` | Reference time \(l_\text{ref} / u\) [s] |
+| `kolmogorov` | `KolmogorovScales \| None` | Kolmogorov length, time and velocity scales |
+| `taylor` | `TaylorScales \| None` | Taylor microscale and its Reynolds number |
 
-### Metadata
+### Atmosphere and Metadata
 
-| Property | Type | Description |
-|----------|------|-------------|
-| `altitude` | `float \| None` | Altitude [m], if computed from atmosphere |
-| `atmosphere_model` | `str \| None` | Name of atmosphere model used |
+| Field | Type | Description |
+|-------|------|-------------|
+| `altitude` | `float \| None` | Geometric altitude above sea level [m], for states from an atmosphere model |
+| `atmosphere_model` | `str \| None` | Name of the atmosphere model used |
+| `notes` | `str \| None` | Free text |
+| `provenance` | `dict \| None` | How the state was computed (below) |
+
+### Provenance
+
+`provenance` records how the state was made:
+
+- `builder`: the builder used, e.g. `"from_mach_pres_stag_temp_stag"`
+- `inputs`: the inputs exactly as given to `solve()`, units included
+- `meta`: the metadata given to `solve(meta=...)` or in the config's `[meta]` table, unchanged (present only if given)
 
 ## Methods
 
 ### `__str__`
 
-Returns a formatted summary table of all flow properties.
+A formatted summary of the flow properties:
 
 ```python
 state = solve(mach=7.0, pres=1000.0, temp=200.0)
@@ -105,23 +91,27 @@ print(state)
 
 ### `__repr__`
 
-Returns a concise representation for debugging.
+A one-line representation for debugging:
 
 ```python
-state = solve(mach=7.0, pres=1000.0, temp=200.0)
-repr(state)  # FlowState(M=7.00, p=1000.0 Pa, T=200.0 K)
+repr(solve(mach=6.0, pres_stag=(140, "psi"), temp_stag=420))
+# FlowState(mach=6.0, pres=611.4, temp=51.2, re1=1.08e+07)
 ```
+
+### `to_dict` and `from_dict`
+
+`to_dict()` gives the serializable dictionary (each dimensional value as `[value, "unit"]`) that `write_json` writes; `FlowState.from_dict(data)` rebuilds the state from it, and `read_json` uses it. See [Output Formats](../user-guide/output.md).
 
 ## Example
 
 ```python
 from flow_state import solve
 
-state = solve(mach=7.0, altitude=30_000, atm="ussa76")
+state = solve(mach=7.0, altitude=30_000)
 
-# Access individual properties
 print(f"Mach: {state.mach}")
 print(f"Velocity: {state.uvel:.1f} m/s")
 print(f"Unit Reynolds: {state.re1:.2e} /m")
 print(f"Stagnation temperature: {state.temp_stag:.1f} K")
+print(state.provenance["builder"])   # from_mach_altitude_atmosphere
 ```

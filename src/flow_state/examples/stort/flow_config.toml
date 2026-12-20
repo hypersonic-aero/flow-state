@@ -10,7 +10,7 @@
 
 # mach number [-]
 mach = 7.1
-# flight altitude [km]
+# flight altitude [km]: geometric, above sea level (US Standard Atmosphere 1976)
 altitude = [33.2, "km"]
 # reference length scale [m]
 lref = 1.0

@@ -1,5 +1,7 @@
 # HIFiRE-1 - Hypersonic International Flight Research Experimentation
 # Trajectory point
 
+# mach number [-]
 mach = 7.0
+# geometric altitude above sea level [m] (US Standard Atmosphere 1976)
 altitude = 25000

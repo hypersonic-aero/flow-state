@@ -130,7 +130,8 @@ def convert_length(value: float, unit: str) -> float:
 
 # velocity conversion factors to m/s
 FT_PER_S_TO_M_PER_S = FEET_TO_M
-KTS_TO_M_PER_S = 0.514444
+# knot: one nautical mile (1852 m, exact) per hour
+KTS_TO_M_PER_S = 1852.0 / 3600.0
 MPH_TO_M_PER_S = 0.44704
 KPH_TO_M_PER_S = 1.0 / 3.6
 

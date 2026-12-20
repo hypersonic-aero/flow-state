@@ -10,6 +10,7 @@ import math
 
 import pytest
 
+from flow_state.constants import R_AIR
 from flow_state.gas import PerfectGas
 
 # --------------------------------------------------
@@ -24,8 +25,15 @@ class TestPerfectGas:
         """air preset has correct values"""
         air = PerfectGas.air()
         assert air.gamma(300, 101325) == 1.4
-        assert air.r_gas(300, 101325) == 287.15
+        assert air.r_gas(300, 101325) == R_AIR
         assert air.name == "air"
+
+    def test_air_gas_constant_is_ussa76(self) -> None:
+        """air uses R*/M0 of the US Standard Atmosphere 1976 (pp. 2, 9)"""
+        r_star = 8.31432e3
+        m0_air = 28.9644
+        assert PerfectGas.air().r_gas(300, 101325) == pytest.approx(r_star / m0_air, rel=1e-15)
+        assert R_AIR == pytest.approx(287.0531, abs=5e-5)
 
     def test_nitrogen_defaults(self) -> None:
         """nitrogen preset has correct values"""
@@ -45,17 +53,17 @@ class TestPerfectGas:
         """cp and cv are correctly computed"""
         air = PerfectGas.air()
         # cp = gamma * R / (gamma - 1)
-        expected_cp = 1.4 * 287.15 / 0.4
+        expected_cp = 1.4 * R_AIR / 0.4
         assert air.cp(300, 101325) == pytest.approx(expected_cp, rel=1e-6)
         # cv = R / (gamma - 1)
-        expected_cv = 287.15 / 0.4
+        expected_cv = R_AIR / 0.4
         assert air.cv(300, 101325) == pytest.approx(expected_cv, rel=1e-6)
 
     def test_sound_speed_at_known_temperature(self) -> None:
         """speed of sound at T = 300 K, air: a ≈ 347.2 m/s"""
         air = PerfectGas.air()
         a = air.sound_speed(temp=300.0)
-        expected = math.sqrt(1.4 * 287.15 * 300.0)
+        expected = math.sqrt(1.4 * R_AIR * 300.0)
         assert a == pytest.approx(expected, rel=1e-6)
         # sanity check: should be around 347 m/s
         assert 340 < a < 360

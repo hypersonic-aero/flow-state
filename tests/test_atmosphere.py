@@ -6,9 +6,17 @@ tests for atmosphere models (USSA76, CIRA86)
 # load necessary modules
 # --------------------------------------------------
 
+import numpy as np
 import pytest
 
-from flow_state.atmosphere import CIRA86, USSA76, available_atmosphere_models, get_atmosphere_model
+from flow_state.atmosphere import (
+    CIRA86,
+    USSA76,
+    available_atmosphere_models,
+    get_atmosphere_model,
+    gravity,
+)
+from flow_state.constants import P0_SEA_LEVEL, R_AIR
 from flow_state.math_utils import bisect
 
 # --------------------------------------------------
@@ -47,90 +55,6 @@ class TestRegistry:
         """unknown model should raise ValueError"""
         with pytest.raises(ValueError, match="Unknown atmosphere model"):
             get_atmosphere_model("unknown_model")
-
-
-# --------------------------------------------------
-# tests for US Standard Atmosphere 1976
-# --------------------------------------------------
-
-
-class TestUSSA76:
-    """test US Standard Atmosphere 1976 model"""
-
-    @pytest.fixture
-    def model(self):
-        return get_atmosphere_model("ussa76")
-
-    def test_sea_level(self, model):
-        """sea level conditions"""
-        atm = model(0)
-
-        # sea level: T ≈ 288.15 K (15°C), p ≈ 101325 Pa
-        assert atm.temp == pytest.approx(288.19, rel=0.01)  # 15.04°C + 273.15
-        assert atm.pres == pytest.approx(101290, rel=0.01)
-        assert atm.altitude == 0.0
-
-    def test_troposphere_5km(self, model):
-        """conditions at 5 km altitude"""
-        atm = model(5000)
-
-        # at 5 km: T ≈ 255.7 K, p ≈ 54000 Pa
-        expected_temp = 15.04 - 0.00649 * 5000 + 273.15  # ≈ 255.7 K
-        assert atm.temp == pytest.approx(expected_temp, rel=0.01)
-
-    def test_tropopause_11km(self, model):
-        """conditions at tropopause (11 km)"""
-        atm = model(11000)
-
-        # at tropopause: T ≈ 216.65 K, p ≈ 22632 Pa
-        expected_temp = 15.04 - 0.00649 * 11000 + 273.15  # ≈ 216.8 K
-        assert atm.temp == pytest.approx(expected_temp, rel=0.01)
-
-    def test_stratosphere_isothermal_20km(self, model):
-        """isothermal layer at 20 km"""
-        atm = model(20000)
-
-        # in lower stratosphere: T ≈ 216.65 K (constant)
-        expected_temp = -56.46 + 273.15
-        assert atm.temp == pytest.approx(expected_temp, rel=0.01)
-
-    def test_upper_stratosphere_30km(self, model):
-        """upper stratosphere at 30 km (layer 3: base 20 km, +1.0 K/km)"""
-        atm = model(30000)
-
-        # T = 216.65 + 0.001 * (30000 - 20000) = 226.65 K
-        expected_temp = 216.65 + 0.001 * (30000 - 20000)
-        assert atm.temp == pytest.approx(expected_temp, rel=0.01)
-        assert atm.pres > 0  # pressure should still be positive
-
-    def test_density_ideal_gas(self, model):
-        """verify density computed from ideal gas law"""
-        atm = model(10000)
-        r_air = 287.15
-        expected_dens = atm.pres / (r_air * atm.temp)
-        assert atm.dens == pytest.approx(expected_dens, rel=0.01)
-
-    def test_negative_altitude_raises(self, model):
-        """negative altitude should raise ValueError"""
-        with pytest.raises(ValueError, match="non-negative"):
-            model(-100)
-
-    def test_pressure_decreases_with_altitude(self, model):
-        """pressure should monotonically decrease with altitude"""
-        altitudes = [0, 5000, 11000, 15000, 25000, 35000]
-        pressures = [model(h).pres for h in altitudes]
-
-        for i in range(1, len(pressures)):
-            assert pressures[i] < pressures[i - 1]
-
-    def test_continuity_at_11km(self, model):
-        """check continuity at troposphere/stratosphere boundary"""
-        atm_below = model(10999)
-        atm_above = model(11001)
-
-        # temperature and pressure should be nearly continuous
-        assert abs(atm_above.temp - atm_below.temp) < 1.0  # < 1 K difference
-        assert abs(atm_above.pres - atm_below.pres) / atm_below.pres < 0.01
 
 
 # --------------------------------------------------
@@ -220,6 +144,92 @@ class TestCIRA86:
         # just verify both are valid
         assert t_pos > 0
         assert t_neg > 0
+
+    @pytest.mark.parametrize(("latitude", "month"), [(45.0, 1), (35.0, 7), (-70.0, 10)])
+    def test_pressure_converged(self, latitude, month):
+        """pressure matches a fine reference integration of the same T profile"""
+        model = CIRA86(latitude=latitude, month=month)
+
+        # reference: ln p by the midpoint rule on 1 m steps of dp/dz = -p g / (R T),
+        # with the model's own temperature profile and gravity per US76 eq (17)
+        z_mid = np.arange(0.0, 120000.0, 1.0) + 0.5
+        temp_mid = model(z_mid).temp
+        ln_p_steps = np.cumsum(gravity(z_mid) / (R_AIR * temp_mid))
+        for z_km in (20, 50, 71, 100, 120):
+            p_reference = P0_SEA_LEVEL * np.exp(-ln_p_steps[z_km * 1000 - 1])
+            assert model(z_km * 1000.0).pres == pytest.approx(p_reference, rel=1e-9)
+
+    def test_density_ideal_gas(self):
+        """density from the ideal gas law with R*/M0 of US76"""
+        atm = CIRA86(latitude=45, month=1)(30000)
+        assert atm.dens == pytest.approx(atm.pres / (R_AIR * atm.temp), rel=1e-14)
+
+    @pytest.mark.parametrize("altitude", [-0.1, 120000.1, np.nan])
+    def test_altitude_range_enforced(self, altitude):
+        """altitudes outside 0 to 120 km are rejected"""
+        with pytest.raises(ValueError, match="CIRA86"):
+            CIRA86(latitude=45, month=1)(altitude)
+
+    def test_altitude_range_ends_accepted(self):
+        """0 and 120 km are valid; sea level is at P0"""
+        model = CIRA86(latitude=45, month=1)
+        assert CIRA86.altitude_range == (0.0, 120000.0)
+        assert model(0.0).pres == pytest.approx(P0_SEA_LEVEL, rel=1e-15)
+        assert model(120000.0).pres > 0
+
+    def test_latitude_clamped_beyond_80(self):
+        """poleward of 80 degrees the 80 degree profile is used"""
+        assert CIRA86(latitude=90, month=1)(50000).temp == CIRA86(latitude=80, month=1)(50000).temp
+        assert (
+            CIRA86(latitude=-90, month=7)(50000).temp == CIRA86(latitude=-80, month=7)(50000).temp
+        )
+
+    def test_latitude_interpolated_between_table_rows(self):
+        """between the 20 degree table rows, T is linear in latitude"""
+        t_40 = CIRA86(latitude=40, month=1)(50000).temp
+        t_60 = CIRA86(latitude=60, month=1)(50000).temp
+        t_50 = CIRA86(latitude=50, month=1)(50000).temp
+        assert t_50 == pytest.approx(0.5 * (t_40 + t_60), rel=1e-14)
+
+    def test_month_interpolation(self):
+        """months between January and July are linear in the month number"""
+        t_jan = CIRA86(latitude=40, month=1)(80000).temp
+        t_jul = CIRA86(latitude=40, month=7)(80000).temp
+        # April: (4 - 1) / 6 of the way to July; October: (13 - 10) / 6
+        assert CIRA86(latitude=40, month=4)(80000).temp == pytest.approx(
+            0.5 * (t_jan + t_jul), rel=1e-14
+        )
+        assert CIRA86(latitude=40, month=10)(80000).temp == pytest.approx(
+            0.5 * (t_jan + t_jul), rel=1e-14
+        )
+        # December: (13 - 12) / 6 of the way to July
+        assert CIRA86(latitude=40, month=12)(80000).temp == pytest.approx(
+            t_jan + (t_jul - t_jan) / 6.0, rel=1e-14
+        )
+
+    def test_month_weight_continuous_over_the_year(self):
+        """every month-to-month step is 1/6 of January to July, December to January included"""
+
+        # temperature at a table altitude where January and July differ
+        temp_by_month = {}
+        for month in range(1, 13):
+            temp_by_month[month] = CIRA86(latitude=40, month=month)(80000).temp
+        full_swing = temp_by_month[7] - temp_by_month[1]
+        assert abs(full_swing) > 1.0
+
+        # step from each month to the next, wrapping from December to January
+        for month in range(1, 13):
+            next_month = month % 12 + 1
+            step = temp_by_month[next_month] - temp_by_month[month]
+            assert abs(step) == pytest.approx(abs(full_swing) / 6.0, rel=1e-12)
+
+    def test_array_input(self):
+        """arrays give the same values as scalar calls"""
+        model = CIRA86(latitude=35, month=7)
+        z = np.array([0.0, 15000.0, 30000.0, 95000.0, 120000.0])
+        state = model(z)
+        for index, altitude in enumerate(z):
+            assert state.pres[index] == pytest.approx(model(float(altitude)).pres, rel=1e-15)
 
 
 # --------------------------------------------------

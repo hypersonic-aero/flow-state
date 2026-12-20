@@ -28,11 +28,15 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from flow_state.constants import R_AIR
+
 # --------------------------------------------------
 # constants
 # --------------------------------------------------
 # Reference values for air
-R_AIR_COLD = 287.15  # Specific gas constant for undissociated air [J/(kg K)]
+# (undissociated air has R*/M0 of the U.S. Standard Atmosphere, 1976, the
+# value of PerfectGas.air(), so both models agree where Z = 1)
+R_AIR_COLD = R_AIR  # Specific gas constant for undissociated air [J/(kg K)]
 P_REF = 101325.0     # Reference pressure [Pa] (1 atm)
 T_REF = 273.15       # Reference temperature [K]
 

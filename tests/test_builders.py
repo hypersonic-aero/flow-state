@@ -10,6 +10,7 @@ import math
 
 import pytest
 
+from flow_state.constants import R_AIR
 from flow_state.gas import PerfectGas
 from flow_state.isentropic import stag_to_stat
 from flow_state.solvers import (
@@ -39,10 +40,10 @@ class TestSolveStaticConditions:
         assert state.gas_model == "air"
 
         # Check computed properties
-        expected_dens = 101325.0 / (287.15 * 300.0)
+        expected_dens = 101325.0 / (R_AIR * 300.0)
         assert state.dens == pytest.approx(expected_dens, rel=1e-6)
 
-        expected_a = math.sqrt(1.4 * 287.15 * 300.0)
+        expected_a = math.sqrt(1.4 * R_AIR * 300.0)
         assert state.a == pytest.approx(expected_a, rel=1e-6)
 
     def test_with_mach_computes_velocity(self) -> None:
@@ -109,7 +110,7 @@ class TestFromMPT:
         assert state.gas_model == "air"
 
         # Check computed velocity
-        expected_a = math.sqrt(1.4 * 287.15 * 300.0)
+        expected_a = math.sqrt(1.4 * R_AIR * 300.0)
         expected_uvel = 2.0 * expected_a
         assert state.a == pytest.approx(expected_a, rel=1e-6)
         assert state.uvel == pytest.approx(expected_uvel, rel=1e-6)
@@ -338,11 +339,11 @@ class TestFromMachAltitudeAtmosphere:
         assert state.provenance["inputs"]["altitude"] == 10000
         assert state.provenance["inputs"]["mach"] == 0.8
 
-    def test_negative_altitude_raises(self) -> None:
-        """negative altitude should raise ValueError"""
+    def test_altitude_below_range_raises(self) -> None:
+        """altitude below the atmosphere's range (-5 km for USSA76) should raise ValueError"""
         air = PerfectGas.air()
         with pytest.raises(ValueError):
-            from_mach_altitude_atmosphere(altitude=-100, mach=0.8, gas=air)
+            from_mach_altitude_atmosphere(altitude=-5100, mach=0.8, gas=air)
 
     def test_high_altitude_stratosphere(self) -> None:
         """upper stratosphere (30 km)"""

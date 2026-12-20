@@ -28,6 +28,7 @@ keywords = ["compressible-flow", "aerodynamics", "gas-dynamics", "cfd"]
 
 dependencies = [
     "h5py>=3.10.0",
+    "numpy>=1.24",
     "typer>=0.9.0",
     "tomli-w>=1.0.0",
     "pydantic>=2.0",
@@ -54,7 +55,7 @@ Documentation = "https://hypersonic-aero.github.io/flow-state"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"flow_state" = ["examples/*/*"]
+"flow_state" = ["examples/*/*", "atmosphere/data/*.csv"]
 
 [tool.setuptools_scm]
 

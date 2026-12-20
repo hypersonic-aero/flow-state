@@ -8,6 +8,7 @@ tests for EquilibriumAir high-temperature gas model
 
 import pytest
 
+from flow_state.constants import R_AIR
 from flow_state.gas import EquilibriumAir, ParkAir, PerfectGas
 
 # --------------------------------------------------
@@ -29,7 +30,7 @@ class TestEquilibriumAir:
 
         # at 300 K, no dissociation, r_gas = R_air_cold
         r_gas_300 = equil.r_gas(300, 101325)
-        assert r_gas_300 == pytest.approx(287.15, rel=0.01)
+        assert r_gas_300 == pytest.approx(R_AIR, rel=0.01)
 
     def test_r_gas_increases_with_temperature(self) -> None:
         """r_gas increases as temperature increases (dissociation)"""

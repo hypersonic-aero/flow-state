@@ -1,8 +1,13 @@
+from pathlib import Path
+
 import matplotlib.pyplot as plt
 import matplotlib.ticker as ticker
 import numpy as np
 
 import flow_state
+
+# figures go to docs/assets (scripts/ is one level below the repo root)
+ASSETS_DIR = Path(__file__).resolve().parent.parent / "docs" / "assets"
 
 L_ref = 1.0
 
@@ -77,6 +82,6 @@ for j, (lat, title) in enumerate(zip([0, 40, -40],
 
 plt.tight_layout()
 
-plt.savefig("reynolds_comparison.png", dpi=300, bbox_inches="tight")
+plt.savefig(ASSETS_DIR / "re1_stort.png", dpi=300, bbox_inches="tight")
 
 plt.show()

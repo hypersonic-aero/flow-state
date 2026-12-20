@@ -1,7 +1,11 @@
 # AEDC Tunnel 9 - Arnold Engineering Development Complex (White Oak)
 # High-enthalpy nitrogen conditions
 
+# mach number [-]
 mach = 10.0
+# stagnation pressure
 pres_stag = [1800, "psi"]
+# stagnation temperature [K]
 temp_stag = 1000
+# gas: nitrogen (perfect gas, Sutherland viscosity for nitrogen)
 gas = "n2"

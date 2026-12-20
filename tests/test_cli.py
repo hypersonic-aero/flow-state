@@ -115,6 +115,113 @@ def test_run_direct_options_writes_json(tmp_path) -> None:
     assert output_data["mach"][0] == 2.0
 
 
+def test_run_altitude_zero_counts_as_given(tmp_path, monkeypatch) -> None:
+    """--altitude 0 is a direct option, not a missing one (no config is read)"""
+
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["run", "--altitude", "0", "--mach", "0.5", "--quiet"])
+
+    assert result.exit_code == 0
+    output_data = json.loads((tmp_path / "flow_conditions.json").read_text())
+    assert output_data["altitude"][0] == 0.0
+    assert output_data["pres"][0] == pytest.approx(101325.0, rel=1e-12)
+
+
+def test_run_altitude_and_velocity_with_unit(tmp_path) -> None:
+    """--uvel with --uvel-unit solves altitude + uvel"""
+
+    output_path = tmp_path / "flow_state.json"
+    result = runner.invoke(
+        app,
+        [
+            "run",
+            "--altitude",
+            "25",
+            "--altitude-unit",
+            "km",
+            "--uvel",
+            "6480",
+            "--uvel-unit",
+            "kph",
+            "--quiet",
+            "--output",
+            str(output_path),
+        ],
+    )
+
+    assert result.exit_code == 0
+    output_data = json.loads(output_path.read_text())
+    assert output_data["uvel"][0] == pytest.approx(1800.0, rel=1e-12)
+    assert output_data["altitude"][0] == 25000.0
+    assert output_data["provenance"]["builder"] == "from_uvel_altitude_atmosphere"
+
+
+def test_run_reports_over_specified_inputs(tmp_path) -> None:
+    """an input beyond a complete set fails and names it, writing nothing"""
+
+    output_path = tmp_path / "flow_state.json"
+    result = runner.invoke(
+        app,
+        ["run", "--altitude", "25000", "--mach", "6", "--uvel", "1800", "-o", str(output_path)],
+    )
+
+    assert result.exit_code == 1
+    assert "altitude + mach already set the state; also given: uvel" in result.output
+    assert not output_path.exists()
+
+
+def test_run_rejects_options_beside_a_config_file(tmp_path, monkeypatch) -> None:
+    """--gas, --atm and --lref with a config file fail and are named"""
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "flow_config.toml").write_text("mach = 6.0\naltitude = 25000\n")
+    result = runner.invoke(app, ["run", "--gas", "n2", "--lref", "0.5"])
+
+    assert result.exit_code == 1
+    assert "error: --gas, --lref cannot be combined with the config file" in result.output
+    assert not (tmp_path / "flow_conditions.json").exists()
+
+
+def test_run_rejects_a_unit_without_its_value(tmp_path, monkeypatch) -> None:
+    """a unit option alone fails and names the missing value option"""
+
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(
+        app, ["run", "--mach", "6", "--altitude", "25", "--pres-unit", "psi", "--uvel-unit", "kts"]
+    )
+
+    assert result.exit_code == 1
+    assert "error: --uvel-unit without --uvel, --pres-unit without --pres" in result.output
+    assert not (tmp_path / "flow_conditions.json").exists()
+
+
+def test_run_rejects_config_with_direct_inputs(tmp_path, monkeypatch) -> None:
+    """--config and flow inputs on the command line fail instead of ignoring the file"""
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "case.toml").write_text("mach = 6.0\naltitude = 25000\n")
+    result = runner.invoke(app, ["run", "-c", "case.toml", "--mach", "8"])
+
+    assert result.exit_code == 1
+    assert "error: --config cannot be combined with --mach" in result.output
+
+
+def test_run_config_with_its_own_options_works(tmp_path, monkeypatch) -> None:
+    """gas, atmosphere and lref set in the file are used"""
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "flow_config.toml").write_text(
+        'mach = 6.0\naltitude = 25000\ngas = "n2"\natm = "cira86"\nlref = 0.5\n'
+    )
+    result = runner.invoke(app, ["run", "--quiet"])
+
+    assert result.exit_code == 0
+    output_data = json.loads((tmp_path / "flow_conditions.json").read_text())
+    assert output_data["gas_model"] == "nitrogen"
+    assert output_data["atmosphere_model"] == "cira86"
+    assert output_data["lref"][0] == 0.5
+
+
 def test_recover_writes_flow_conditions_json(tmp_path) -> None:
     """HDF5 root attributes can reconstruct the canonical JSON output."""
     input_path = tmp_path / "base_flow.hdf5"

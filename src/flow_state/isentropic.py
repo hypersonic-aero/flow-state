@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
+from flow_state.constants import R_AIR
+
 
 # --------------------------------------------------
 # StaticState: static (freestream) thermodynamic state
@@ -38,7 +40,7 @@ def stag_to_stat(
     pres_stag: float,
     temp_stag: float,
     gamma: float = 1.4,
-    r_gas: float = 287.15,
+    r_gas: float = R_AIR,
 ) -> StaticState:
     """
     Convert stagnation conditions to static conditions using isentropic relations.
@@ -48,7 +50,7 @@ def stag_to_stat(
         pres_stag: Stagnation (total) pressure [Pa]
         temp_stag: Stagnation (total) temperature [K]
         gamma: Specific heat ratio [-] (default: 1.4 for air)
-        r_gas: Specific gas constant [J/(kg K)] (default: 287.15 for air)
+        r_gas: Specific gas constant [J/(kg K)] (default: R*/M0 = 287.0531 for air)
 
     Returns:
         StaticState with static pressure, temperature, and density.
@@ -92,7 +94,7 @@ def stat_to_stag(
     pres: float,
     temp: float,
     gamma: float = 1.4,
-    r_gas: float = 287.15,
+    r_gas: float = R_AIR,
 ) -> StagnationState:
     """
     Convert static conditions to stagnation conditions using isentropic relations.
@@ -102,7 +104,7 @@ def stat_to_stag(
         pres: Static pressure [Pa]
         temp: Static temperature [K]
         gamma: Specific heat ratio [-] (default: 1.4 for air)
-        r_gas: Specific gas constant [J/(kg K)] (default: 287.15 for air)
+        r_gas: Specific gas constant [J/(kg K)] (default: R*/M0 = 287.0531 for air)
 
     Returns:
         StagnationState with stagnation pressure, temperature, and density.

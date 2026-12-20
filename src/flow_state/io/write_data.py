@@ -59,6 +59,8 @@ def write_toml(state: FlowState, path: str | Path) -> None:
         state: the FlowState to serialize
         path: path to the output TOML file
 
+    Fields that are not set (None) are left out: TOML has no null value.
+
     Raises:
         ImportError: if tomli_w is not installed
     """
@@ -68,4 +70,37 @@ def write_toml(state: FlowState, path: str | Path) -> None:
     except ImportError:
         raise ImportError("tomli_w is required for TOML output: pip install tomli-w")
 
-    path.write_text(tomli_w.dumps(state.to_dict()))
+    # leave out unset fields (TOML has no null), then write
+    state_dict = _drop_none(state.to_dict())
+    path.write_text(tomli_w.dumps(state_dict))
+
+
+# --------------------------------------------------
+# helper: remove None values for TOML
+# --------------------------------------------------
+def _drop_none(value: object) -> object:
+    """
+    Copy of a dict/list structure without None values, at any depth.
+
+    Args:
+        value: A value of FlowState.to_dict().
+
+    Returns:
+        The same structure with every None dict entry and list element removed.
+    """
+    # tables: keep the entries that are set
+    if isinstance(value, dict):
+        cleaned = {}
+        for key, item in value.items():
+            if item is not None:
+                cleaned[key] = _drop_none(item)
+    # arrays: keep the elements that are set
+    elif isinstance(value, list):
+        cleaned = []
+        for item in value:
+            if item is not None:
+                cleaned.append(_drop_none(item))
+    else:
+        cleaned = value
+
+    return cleaned

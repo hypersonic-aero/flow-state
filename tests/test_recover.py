@@ -114,3 +114,39 @@ def test_recover_rejects_insufficient_metadata(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="does not contain a complete"):
         recover_from_hdf5(input_path)
+
+
+@pytest.mark.parametrize("r_gas", [287.0531, 287.15])
+def test_recover_counts_both_air_gas_constants_as_air(tmp_path: Path, r_gas: float) -> None:
+    """gamma 1.4 with R*/M0 (flow-state) or 287.15 (existing files) is air"""
+    from flow_state.constants import R_AIR
+
+    input_path = tmp_path / "base_flow.hdf5"
+    _write_attrs(
+        input_path,
+        {
+            "mach": 6.0,
+            "pres_inf": 500.0,
+            "temp_inf": 50.0,
+            "gamma": 1.4,
+            "rgas": R_AIR if r_gas == 287.0531 else r_gas,
+        },
+    )
+
+    state = recover_from_hdf5(input_path)
+
+    assert state.gas_model == "air"
+    assert state.r_gas == R_AIR
+
+
+def test_recover_reads_the_gas_name_stamped_from_a_dat_file(tmp_path: Path) -> None:
+    """a .dat line "gas model, gas : nitrogen" becomes the attribute gas = nitrogen"""
+    input_path = tmp_path / "base_flow.hdf5"
+    _write_attrs(
+        input_path,
+        {"mach": 6.0, "pres_inf": 500.0, "temp_inf": 50.0, "gas": "nitrogen"},
+    )
+
+    state = recover_from_hdf5(input_path)
+
+    assert state.gas_model == "nitrogen"

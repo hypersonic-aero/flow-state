@@ -19,6 +19,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from flow_state.constants import R_AIR
+
 # --------------------------------------------------
 # constants
 # --------------------------------------------------
@@ -30,7 +32,10 @@ THETA_VIB_O2 = 2239.0  # oxygen
 # Specific gas constants [J/(kg K)]
 R_N2 = 296.8   # R_universal / M_N2
 R_O2 = 259.8   # R_universal / M_O2
-R_AIR = 287.15  # R_universal / M_air
+
+# the gas constant of air, R_AIR (imported above), is R*/M0 of the U.S.
+# Standard Atmosphere, 1976, the value of PerfectGas.air(): with vibration
+# frozen (low temperature) the model reduces to that perfect gas
 
 
 # --------------------------------------------------

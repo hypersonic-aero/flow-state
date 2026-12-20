@@ -15,6 +15,7 @@ from flow_state.units import (
     convert_length,
     convert_pressure,
     convert_temperature,
+    convert_velocity,
 )
 
 # --------------------------------------------------
@@ -123,3 +124,22 @@ class TestLengthConversions:
         """unknown units raise ValueError"""
         with pytest.raises(ValueError, match="Unknown length unit"):
             convert_length(100, "invalid")
+
+
+# --------------------------------------------------
+# tests for velocity conversions
+# --------------------------------------------------
+
+
+class TestVelocityConversions:
+    """test velocity unit conversions"""
+
+    def test_knot_is_exact(self) -> None:
+        """one knot is one nautical mile (1852 m) per hour, exactly"""
+        assert convert_velocity(1, "kts") == 1852.0 / 3600.0
+        assert convert_velocity(3600, "knots") == pytest.approx(1852.0, rel=1e-15)
+
+    def test_kph_and_mph(self) -> None:
+        """km/h and mph (1 mi = 1609.344 m)"""
+        assert convert_velocity(3600, "kph") == pytest.approx(1000.0, rel=1e-15)
+        assert convert_velocity(3600, "mph") == pytest.approx(1609.344, rel=1e-15)

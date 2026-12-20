@@ -1,12 +1,19 @@
-# flow_state configuration
-# Run: flow-state solve --config flow_config.toml
+# flow_state configuration: Mach 5.3 at the altitude of a target unit Reynolds number, CIRA86 at 70°N in January
+# Run: flow-state run --config flow_config_cira86.toml
 
+# mach number [-]
 mach = 5.3
+# unit reynolds number [1/m]; the geometric altitude (0 to 86 km) is solved for
 re1 = 17.8e6
-
-[atmosphere]
-model = "cira86"
-latitude = 70
-month = 1
-
+# reference length scale for the turbulence scales [m]
 lref = 1.0
+
+# atmosphere model (keep this table after the keys above: TOML puts every key
+# that follows a table header into that table)
+[atmosphere]
+# model name (ussa76, cira86)
+model = "cira86"
+# latitude [deg], -90 to 90 (north positive)
+latitude = 70
+# month of the year, 1 to 12
+month = 1

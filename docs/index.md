@@ -6,7 +6,6 @@
 
 - **CLI**: Quick calculations from the terminal
 - **API**: Enables scripting and automation
-- [**Webapp**](https://flow-state-calculator.streamlit.app/): No installation required
 
 ## Quick Start
 
@@ -24,12 +23,6 @@ state = solve(mach=7.0, pres=1000.0, temp=200.0)
 # print results
 print(state)
 ```
-
-## Webapp
-
-Interactive flow calculator online (no installation required).
-
-[Launch Webapp](https://flow-state-calculator.streamlit.app/)
 
 ## Why flow_state?
 

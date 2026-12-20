@@ -45,12 +45,12 @@ def get_atmosphere_model(name: str, **kwargs: Any) -> Callable[[float], Atmosphe
         ValueError: If model name is not recognized.
 
     Example:
-        >>> from flow_state.atmosphere import get_model
-        >>> model = get_model("ussa76")
-        >>> state = model(10000)  # 10 km
+        >>> from flow_state.atmosphere import get_atmosphere_model
+        >>> model = get_atmosphere_model("ussa76")
+        >>> state = model(10000)  # 10 km (geometric)
         >>> print(f"T = {state.temp:.2f} K")
 
-        >>> model = get_model("cira86", latitude=45, month=7)
+        >>> model = get_atmosphere_model("cira86", latitude=45, month=7)
         >>> state = model(20000)
     """
     key = name.lower()

@@ -12,7 +12,9 @@ from flow_state.atmosphere import get_atmosphere_model
 from flow_state.gas import PerfectGas
 from flow_state.isentropic import stag_to_stat
 from flow_state.solvers import (
+    MACH_SEARCH_RANGE,
     _compute_re1,
+    _find_re1_peak,
     from_mach_re1_atmosphere,
     from_re1_pres_mach,
     from_re1_pres_stag_temp_stag,
@@ -198,6 +200,80 @@ class TestFromRe1PresStag:
                                              mach_bounds=(0.1, 15.0))
 
         assert state.re1 == pytest.approx(re1_target, rel=1e-4)
+
+    # stagnation conditions of Mach 6 at 25 km (about 4.02 MPa, 1817 K) and the
+    # re1 there; re1 at these stagnation conditions peaks near Mach 1.14
+    PRES_STAG = 4.02491e6
+    TEMP_STAG = 1816.73
+
+    def _re1_at(self, mach, air, sutherland):
+        """re1 at one Mach number for the stagnation conditions above"""
+        static = stag_to_stat(mach, self.PRES_STAG, self.TEMP_STAG,
+                              gamma=air.gamma(self.TEMP_STAG, self.PRES_STAG),
+                              r_gas=air.r_gas(self.TEMP_STAG, self.PRES_STAG))
+        return _compute_re1(static.pres, static.temp, mach, air, sutherland)
+
+    def test_peak_is_a_maximum(self, air, sutherland):
+        """the peak found is larger than re1 just below and above its Mach number"""
+        mach_peak, re1_peak = _find_re1_peak(
+            lambda mach: self._re1_at(mach, air, sutherland), MACH_SEARCH_RANGE
+        )
+
+        assert 0.5 < mach_peak < 3.0
+        assert re1_peak == pytest.approx(self._re1_at(mach_peak, air, sutherland), rel=1e-15)
+        assert self._re1_at(0.999 * mach_peak, air, sutherland) < re1_peak
+        assert self._re1_at(1.001 * mach_peak, air, sutherland) < re1_peak
+
+    def test_default_is_high_mach_branch(self, air, sutherland):
+        """without a Mach range the solution is on the high-Mach side of the peak"""
+        re1_target = self._re1_at(6.0, air, sutherland)
+
+        state = from_re1_pres_stag_temp_stag(
+            re1_target, self.PRES_STAG, self.TEMP_STAG, air, sutherland
+        )
+
+        assert state.mach == pytest.approx(6.0, rel=1e-9)
+        assert state.re1 == pytest.approx(re1_target, rel=1e-9)
+
+    def test_low_mach_branch_with_range(self, air, sutherland):
+        """a Mach range below the peak gives the other solution, with the same re1"""
+        re1_target = self._re1_at(6.0, air, sutherland)
+        mach_peak, _ = _find_re1_peak(
+            lambda mach: self._re1_at(mach, air, sutherland), MACH_SEARCH_RANGE
+        )
+
+        state = from_re1_pres_stag_temp_stag(
+            re1_target, self.PRES_STAG, self.TEMP_STAG, air, sutherland,
+            mach_bounds=(MACH_SEARCH_RANGE[0], mach_peak),
+        )
+
+        assert state.mach < mach_peak
+        assert state.re1 == pytest.approx(re1_target, rel=1e-9)
+
+    def test_above_peak_raises_naming_the_peak(self, air, sutherland):
+        """a target above the largest re1 names that re1 and its Mach number"""
+        mach_peak, re1_peak = _find_re1_peak(
+            lambda mach: self._re1_at(mach, air, sutherland), MACH_SEARCH_RANGE
+        )
+
+        with pytest.raises(ValueError) as error:
+            from_re1_pres_stag_temp_stag(
+                1.01 * re1_peak, self.PRES_STAG, self.TEMP_STAG, air, sutherland
+            )
+
+        message = str(error.value)
+        assert "is above the largest re1" in message
+        assert f"{re1_peak:.4g} 1/m at Mach {mach_peak:.4g}" in message
+
+    def test_range_without_solution_raises(self, air, sutherland):
+        """a given Mach range that does not bracket the target names the range"""
+        re1_target = self._re1_at(6.0, air, sutherland)
+
+        with pytest.raises(ValueError, match="is not reached between Mach 8 and 12"):
+            from_re1_pres_stag_temp_stag(
+                re1_target, self.PRES_STAG, self.TEMP_STAG, air, sutherland,
+                mach_bounds=(8.0, 12.0),
+            )
 
 
 # --------------------------------------------------

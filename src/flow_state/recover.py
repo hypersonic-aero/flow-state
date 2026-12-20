@@ -7,6 +7,7 @@ import math
 import re
 from pathlib import Path
 
+from flow_state.constants import R_AIR
 from flow_state.core import FlowState
 from flow_state.gas import PerfectGas
 from flow_state.gas.registry import get_gas
@@ -144,7 +145,10 @@ def _gas_from_metadata(metadata: dict[str, object]) -> PerfectGas | str | None:
     gamma = metadata.get("gamma")
     r_gas = metadata.get("r_gas")
     if isinstance(gamma, float) and isinstance(r_gas, float):
-        if math.isclose(gamma, 1.4) and math.isclose(r_gas, 287.15):
+        # air: gamma 1.4 with flow-state's gas constant R*/M0 = 287.0531, or
+        # with 287.15, the value found in existing files without a gas name
+        is_air_r_gas = math.isclose(r_gas, R_AIR) or math.isclose(r_gas, 287.15)
+        if math.isclose(gamma, 1.4) and is_air_r_gas:
             return "air"
         if math.isclose(gamma, 1.4) and math.isclose(r_gas, 296.8):
             return "nitrogen"

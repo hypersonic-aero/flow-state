@@ -231,6 +231,12 @@ class TestConfigValidation:
              "atmosphere.month", "less than or equal to 12"),
             ("mach = 6.0\naltitude = 30000\n[atmosphere]\nlatitud = 30\n",
              "atmosphere.latitud", "Extra inputs"),
+            # [meta] has free keys, but the top level does not (metadata is a typo)
+            ('mach = 6.0\npres = 600.0\ntemp = 50.0\n[metadata]\ncase = "a"\n',
+             "metadata", "Extra inputs"),
+            # meta must be a table
+            ('mach = 6.0\npres = 600.0\ntemp = 50.0\nmeta = "run 42"\n',
+             "meta", "dictionary"),
             # the atmosphere given twice
             ('mach = 6.0\naltitude = 30000\natm = "ussa76"\n[atmosphere]\nmodel = "cira86"\n',
              "not both", "not both"),
@@ -280,6 +286,86 @@ class TestConfigValidation:
         state = solve(**kwargs)
 
         assert state.mach > 0.0
+
+
+# --------------------------------------------------
+# tests for the [meta] table
+# --------------------------------------------------
+
+# a config with a [meta] table: plain values, dates and times, a nested
+# table and an array of tables
+META_CONFIG = """
+mach = 6.0
+pres_stag = [140, "psi"]
+temp_stag = 420
+
+[meta]
+case = "run 42"
+repeat = 3
+quiet = true
+date = 2026-12-19
+logged = 1979-05-27T07:32:00-08:00
+local = 1979-05-27T07:32:00
+start = 07:32:00
+tags = ["quiet", 2026-12-18]
+
+[meta.tunnel]
+name = "BAM6QT"
+runs = [1, 2, 3]
+
+[[meta.history]]
+when = 2026-12-18T10:00:00
+what = "calibration"
+"""
+
+# the same table as JSON: dates and times as ISO 8601 strings
+META_EXPECTED = {
+    "case": "run 42",
+    "repeat": 3,
+    "quiet": True,
+    "date": "2026-12-19",
+    "logged": "1979-05-27T07:32:00-08:00",
+    "local": "1979-05-27T07:32:00",
+    "start": "07:32:00",
+    "tags": ["quiet", "2026-12-18"],
+    "tunnel": {"name": "BAM6QT", "runs": [1, 2, 3]},
+    "history": [{"when": "2026-12-18T10:00:00", "what": "calibration"}],
+}
+
+
+class TestMetaTable:
+    """[meta]: any keys, carried unchanged into provenance[\"meta\"]"""
+
+    def test_dates_become_strings(self, tmp_path: Path) -> None:
+        """read_config passes the table on, dates and times as ISO 8601 strings"""
+        path = _write_config(tmp_path, META_CONFIG)
+
+        kwargs = read_config(path)
+
+        assert kwargs["meta"] == META_EXPECTED
+
+    def test_meta_reaches_provenance_and_round_trips(self, tmp_path: Path) -> None:
+        """the table is provenance[\"meta\"] and survives write_json / read_json"""
+        path = _write_config(tmp_path, META_CONFIG)
+        state = solve(**read_config(path))
+        json_path = tmp_path / "flow_state.json"
+
+        write_json(state, json_path)
+        state_read = read_json(json_path)
+
+        assert state.provenance["meta"] == META_EXPECTED
+        assert state_read.provenance["meta"] == META_EXPECTED
+        assert state_read.provenance["builder"] == "from_mach_pres_stag_temp_stag"
+
+    def test_config_without_meta(self, tmp_path: Path) -> None:
+        """no [meta] table, no meta argument and no meta key"""
+        path = _write_config(tmp_path, "mach = 2.0\npres = 101325.0\ntemp = 300.0\n")
+
+        kwargs = read_config(path)
+        state = solve(**kwargs)
+
+        assert "meta" not in kwargs
+        assert "meta" not in state.provenance
 
 
 # --------------------------------------------------
@@ -360,6 +446,40 @@ class TestLegacyDat:
             assert "unit Reynolds number, re1" in content
             assert "Prandtl number, Pr" in content
 
+    def test_write_dat_gas_name_is_the_last_line(self) -> None:
+        """the gas name comes last, after the lines readers expect by position"""
+        state = solve(mach=2.0, pres=101325.0, temp=300.0, gas="n2")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "flow.dat"
+            write_flow_conditions_dat(state, path)
+
+            lines = path.read_text().splitlines()
+            assert lines[0].startswith("Viscosity Option")
+            assert lines[-2].startswith("kolmogorov time scale")
+            assert lines[-1] == "gas model, gas                 : nitrogen"
+
+
+# --------------------------------------------------
+# every file flow-state writes names the gas
+# --------------------------------------------------
+
+
+@pytest.mark.parametrize("gas_name", ["air", "nitrogen"])
+def test_every_writer_names_the_gas(tmp_path: Path, gas_name: str) -> None:
+    """JSON, TOML and the legacy .dat carry the gas name"""
+    import tomllib
+
+    state = solve(mach=2.0, pres=101325.0, temp=300.0, gas=gas_name)
+
+    write_json(state, tmp_path / "flow.json")
+    write_toml(state, tmp_path / "flow.toml")
+    write_flow_conditions_dat(state, tmp_path / "flow.dat")
+
+    assert json.loads((tmp_path / "flow.json").read_text())["gas_model"] == gas_name
+    assert tomllib.loads((tmp_path / "flow.toml").read_text())["gas_model"] == gas_name
+    assert (tmp_path / "flow.dat").read_text().splitlines()[-1].endswith(f": {gas_name}")
+
 
 # --------------------------------------------------
 # tests for write_toml
@@ -374,7 +494,7 @@ class TestWriteTOML:
     )
     def test_write_toml_basic(self) -> None:
         """write a state to TOML and verify file exists"""
-        # use a full solve with all fields populated to avoid None serialization issues
+        # a flight state: the altitude and atmosphere fields are written too
         state = solve(mach=2.0, altitude=10000, transport=Sutherland.air())
 
         with tempfile.TemporaryDirectory() as tmpdir:

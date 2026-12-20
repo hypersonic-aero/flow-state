@@ -66,6 +66,8 @@ Practical examples of using `flow_state` for common tasks.
 
 ### Flight Conditions
 
+Altitudes are geometric, in meters above sea level; the default atmosphere is the US Standard Atmosphere 1976. A velocity can replace the Mach number: `solve(uvel=1800.0, altitude=30_000)`.
+
 === "STORT (USSA76)"
 
     Sounding Rocket Transition (STORT) trajectory point using US Standard Atmosphere:
@@ -130,19 +132,19 @@ Practical examples of using `flow_state` for common tasks.
 === "BAM6QT"
 
     ```bash
-    flow-state solve --mach 6 --pres-stag 140 --pres-stag-unit psi --temp-stag 420
+    flow-state run --mach 6 --pres-stag 140 --pres-stag-unit psi --temp-stag 420
     ```
 
 === "AEDC Tunnel 9"
 
     ```bash
-    flow-state solve --mach 10 --pres-stag 1800 --pres-stag-unit psi --temp-stag 1000 --gas n2
+    flow-state run --mach 10 --pres-stag 1800 --pres-stag-unit psi --temp-stag 1000 --gas n2
     ```
 
 === "HIFiRE-1"
 
     ```bash
-    flow-state solve --mach 7 --altitude 25000
+    flow-state run --mach 7 --altitude 25000
     ```
 
 ### Config Files
@@ -150,8 +152,11 @@ Practical examples of using `flow_state` for common tasks.
 === "BAM6QT"
 
     ```toml title="bam6qt.toml"
+    # mach number [-]
     mach = 6.0
+    # stagnation pressure
     pres_stag = [140, "psi"]
+    # stagnation temperature [K]
     temp_stag = 420
     ```
 
@@ -160,9 +165,13 @@ Practical examples of using `flow_state` for common tasks.
 === "AEDC Tunnel 9"
 
     ```toml title="aedc_t9.toml"
+    # mach number [-]
     mach = 10.0
+    # stagnation pressure
     pres_stag = [1800, "psi"]
+    # stagnation temperature [K]
     temp_stag = 1000
+    # gas: nitrogen (perfect gas, Sutherland viscosity for nitrogen)
     gas = "n2"
     ```
 
@@ -171,7 +180,9 @@ Practical examples of using `flow_state` for common tasks.
 === "HIFiRE-1"
 
     ```toml title="hifire1.toml"
+    # mach number [-]
     mach = 7.0
+    # geometric altitude above sea level [m] (US Standard Atmosphere 1976)
     altitude = 25000
     ```
 
@@ -180,12 +191,17 @@ Practical examples of using `flow_state` for common tasks.
 === "STORT (CIRA86)"
 
     ```toml title="stort_cira.toml"
+    # mach number [-]
     mach = 6.0
+    # geometric altitude above sea level [m]
     altitude = 30000
 
     [atmosphere]
+    # model name (ussa76, cira86)
     model = "cira86"
+    # latitude [deg], -90 to 90 (north positive)
     latitude = 35
+    # month of the year, 1 to 12
     month = 7
     ```
 
@@ -194,7 +210,7 @@ Practical examples of using `flow_state` for common tasks.
 Run with:
 
 ```bash
-flow-state solve --config <filename>.toml
+flow-state run --config <filename>.toml
 ```
 
 See [CLI Usage](user-guide/cli.md) and [Config Files](user-guide/config-files.md) for more details.

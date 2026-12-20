@@ -133,6 +133,11 @@ def write_flow_conditions_dat(
     lines.append(f"kolmogorov length scale        : {eta_str} [m]")
     lines.append(f"kolmogorov time scale          : {tau_str} [s]")
 
+    # gas name, last so that readers that go by line position see the lines
+    # above unchanged; readers that go by label take the short name after the
+    # comma (gas), which flow-state's recover maps back to the gas model
+    lines.append(f"gas model, gas                 : {state.gas_model}")
+
     # write to file
     with path.open("w") as fobj:
         fobj.write("\n".join(lines))

@@ -6,6 +6,11 @@ as ``lrefs``), wrong types, unknown units, unknown gas or atmosphere names and
 out-of-range values fail with a message that names the key. Which inputs may
 be combined (e.g. mach + pres_stag + temp_stag) is left to ``solve()``, which
 picks the solver from them.
+
+The optional ``[meta]`` table is the one place without a fixed set of keys:
+any keys, nested tables and arrays, carried unchanged into the flow state's
+``provenance["meta"]``. TOML dates and times become ISO 8601 strings there,
+since JSON has no date type.
 """
 
 # --------------------------------------------------
@@ -13,9 +18,17 @@ picks the solver from them.
 # --------------------------------------------------
 from __future__ import annotations
 
+import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    field_validator,
+    model_validator,
+)
 
 from flow_state.atmosphere.registry import MODELS as ATMOSPHERE_MODELS
 from flow_state.gas.registry import get_gas
@@ -46,6 +59,42 @@ def _split_value(value: ValueWithUnit) -> tuple[float, str | None]:
         return number, unit
 
     return value, None
+
+
+# --------------------------------------------------
+# helper: TOML dates and times as ISO 8601 strings
+# --------------------------------------------------
+def _dates_to_iso(value: Any) -> Any:
+    """
+    Copy of a TOML value with every date, time and datetime as an ISO 8601 string.
+
+    Tables and arrays are walked to any depth; other values are kept.
+
+    Args:
+        value: A value read by tomllib.
+
+    Returns:
+        The same value, JSON-compatible as far as dates and times go
+        (2026-12-19 -> "2026-12-19", 1979-05-27T07:32:00-08:00 ->
+        "1979-05-27T07:32:00-08:00").
+    """
+    # dates, times and datetimes (datetime is a subclass of date)
+    if isinstance(value, (datetime.date, datetime.time)):
+        converted = value.isoformat()
+    # tables: convert each value
+    elif isinstance(value, dict):
+        converted = {}
+        for key, item in value.items():
+            converted[key] = _dates_to_iso(item)
+    # arrays: convert each element
+    elif isinstance(value, list):
+        converted = []
+        for item in value:
+            converted.append(_dates_to_iso(item))
+    else:
+        converted = value
+
+    return converted
 
 
 # --------------------------------------------------
@@ -90,6 +139,8 @@ class FlowConfig(BaseModel):
         notes: Free-text notes stored with the flow state.
         atm: Atmosphere model name (short form of the [atmosphere] table).
         atmosphere: Atmosphere model with options.
+        meta: Free-form metadata (the [meta] table), stored unchanged as
+            provenance["meta"]; dates and times as ISO 8601 strings.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -113,6 +164,10 @@ class FlowConfig(BaseModel):
     # atmosphere: a model name, or a table with options
     atm: str | None = None
     atmosphere: AtmosphereConfig | None = None
+
+    # metadata: any keys, nested tables and arrays (the only table without a
+    # fixed set of keys); never read by the solver
+    meta: dict[str, JsonValue] | None = None
 
     # --------------------------------------------------
     # field checks
@@ -187,6 +242,16 @@ class FlowConfig(BaseModel):
             get_gas(value)
 
         return value
+
+    @field_validator("meta", mode="before")
+    @classmethod
+    def _meta_dates_to_iso(cls, value: Any) -> Any:
+        """meta: TOML dates and times become ISO 8601 strings (JSON has no date type)."""
+
+        # convert before the JSON check, which would reject date objects
+        converted = _dates_to_iso(value)
+
+        return converted
 
     @field_validator("atm")
     @classmethod

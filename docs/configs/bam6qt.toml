@@ -1,6 +1,9 @@
 # BAM6QT - Boeing/AFOSR Mach 6 Quiet Tunnel (Purdue)
 # Typical quiet conditions
 
+# mach number [-]
 mach = 6.0
+# stagnation pressure
 pres_stag = [140, "psi"]
+# stagnation temperature [K]
 temp_stag = 420

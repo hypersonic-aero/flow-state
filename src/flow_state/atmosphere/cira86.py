@@ -1,8 +1,14 @@
 """
 CIRA-86 (COSPAR International Reference Atmosphere 1986) model.
 
-Provides atmospheric properties as a function of altitude, latitude, and month.
-Extends higher than USSA76 (~120 km) and includes seasonal/latitudinal variations.
+Provides atmospheric properties as a function of geometric altitude (0 to
+120 km), latitude, and month.
+
+The temperature table below is an approximation of unverified origin: its
+values are rounded to 5 K and its source has not been checked against the
+published CIRA-86 tables. It is replaced once those tables are available.
+Pressure follows from hydrostatic equilibrium of this temperature profile,
+integrated to convergence; density from the ideal gas law.
 
 Reference:
     COSPAR International Reference Atmosphere: 1986
@@ -14,7 +20,13 @@ Reference:
 # --------------------------------------------------
 from __future__ import annotations
 
-from flow_state.atmosphere.core import AtmosphereState
+from typing import ClassVar
+
+import numpy as np
+
+from flow_state.atmosphere.altitude import gravity
+from flow_state.atmosphere.core import AtmosphereState, check_altitude_range, match_input_shape
+from flow_state.constants import P0_SEA_LEVEL, R_AIR
 
 # --------------------------------------------------
 # CIRA-86 temperature data tables
@@ -23,15 +35,17 @@ from flow_state.atmosphere.core import AtmosphereState
 # Months: January (1) and July (7) as representative extremes
 # --------------------------------------------------
 
-# Altitude breakpoints [km]
+# Altitude breakpoints [km] (geometric altitude)
 _ALT_KM = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120]
 
 # Temperature profiles [K] for different latitudes and seasons
 # Format: _TEMP_DATA[month][latitude] = [T at each altitude in _ALT_KM]
 #
-# Northern Hemisphere data from CIRA-86 reference tables.
-# Southern Hemisphere data from CIRA-86 reference tables — NOT a simple
-# mirror of the North due to:
+# The values are an approximation of unverified origin (rounded to 5 K, not
+# checked against the published CIRA-86 tables), to be replaced by those tables.
+# Northern and Southern Hemisphere have separate profiles; the Southern
+# Hemisphere is NOT a simple mirror of the North. The differences are meant to
+# represent:
 #   - Antarctic ice sheet (colder surface at high southern latitudes)
 #   - Stronger/colder Southern Hemisphere polar vortex in winter
 #   - Asymmetric land/ocean distribution
@@ -76,51 +90,46 @@ _TEMP_DATA = {
 # Latitude breakpoints for interpolation
 _LATS = [-80, -60, -40, -20, 0, 20, 40, 60, 80]
 
+# altitude breakpoints in meters, and the model's altitude range [m]
+_Z_NODES = 1000.0 * np.array(_ALT_KM, dtype=float)
+_Z_MIN = 0.0
+_Z_MAX = 120000.0
 
-# --------------------------------------------------
-# helper: linear interpolation
-# --------------------------------------------------
-def _interp(x: float, x_arr: list[float], y_arr: list[float]) -> float:
-    """Linear interpolation with clamping at boundaries."""
-    if x <= x_arr[0]:
-        return y_arr[0]
-    if x >= x_arr[-1]:
-        return y_arr[-1]
-
-    for i in range(len(x_arr) - 1):
-        if x_arr[i] <= x <= x_arr[i + 1]:
-            t = (x - x_arr[i]) / (x_arr[i + 1] - x_arr[i])
-            return y_arr[i] + t * (y_arr[i + 1] - y_arr[i])
-
-    return y_arr[-1]
+# Gauss-Legendre points and weights on [-1, 1] for the pressure integral; the
+# integrand is smooth within each 10 km table segment (T linear in z, g from
+# eq 17), so 8 points reach round-off (checked in the tests)
+_GAUSS_X, _GAUSS_W = np.polynomial.legendre.leggauss(8)
 
 
 # --------------------------------------------------
 # helper: bilinear interpolation for latitude and month
 # --------------------------------------------------
-def _interp_temp(alt_km: float, lat: float, month: int) -> float:
+def _temperature_profile(lat: float, month: int) -> np.ndarray:
     """
-    Interpolate temperature from CIRA-86 tables.
+    Temperature [K] at the altitude breakpoints for one latitude and month.
 
     Args:
-        alt_km: Altitude in kilometers
-        lat: Latitude in degrees (-80 to 80)
+        lat: Latitude in degrees (-90 to 90; clamped to the table's -80 to 80)
         month: Month (1-12)
 
     Returns:
-        Temperature in Kelvin
+        Temperature in Kelvin at each altitude in _ALT_KM
 
     Notes:
-        Both hemispheres have independent temperature tables from the
-        CIRA-86 reference. Intermediate months are interpolated between
-        January and July profiles.
+        Both hemispheres have independent temperature tables. Months between
+        January and July are interpolated linearly in the month number:
+        weight (month - 1) / 6 towards July for February-June, and
+        (13 - month) / 6 for August-December, so the weight changes by 1/6
+        from each month to the next, December to January included. Between
+        the table altitudes the temperature is linear in z (applied by the
+        caller).
     """
     # Clamp latitude to table range
     lat = max(-80.0, min(80.0, lat))
 
     # Determine which seasonal profiles to use
     # Interpolate between January and July based on month
-    if month <= 1 or month >= 12:
+    if month <= 1:
         month_weight = 0.0  # Pure January
     elif month == 7:
         month_weight = 1.0  # Pure July
@@ -144,11 +153,11 @@ def _interp_temp(alt_km: float, lat: float, month: int) -> float:
     else:
         lat_weight = (lat - lat_lo) / (lat_hi - lat_lo)
 
-    # Interpolate temperature at altitude for each corner
-    T_jan_lo = _interp(alt_km, _ALT_KM, _TEMP_DATA[1][lat_lo])
-    T_jan_hi = _interp(alt_km, _ALT_KM, _TEMP_DATA[1][lat_hi])
-    T_jul_lo = _interp(alt_km, _ALT_KM, _TEMP_DATA[7][lat_lo])
-    T_jul_hi = _interp(alt_km, _ALT_KM, _TEMP_DATA[7][lat_hi])
+    # Interpolate temperature at the altitude breakpoints for each corner
+    T_jan_lo = np.array(_TEMP_DATA[1][lat_lo], dtype=float)
+    T_jan_hi = np.array(_TEMP_DATA[1][lat_hi], dtype=float)
+    T_jul_lo = np.array(_TEMP_DATA[7][lat_lo], dtype=float)
+    T_jul_hi = np.array(_TEMP_DATA[7][lat_hi], dtype=float)
 
     # Bilinear interpolation: latitude then month
     T_jan = T_jan_lo + lat_weight * (T_jan_hi - T_jan_lo)
@@ -161,30 +170,36 @@ def _interp_temp(alt_km: float, lat: float, month: int) -> float:
 # --------------------------------------------------
 # helper: pressure from hydrostatic integration
 # --------------------------------------------------
-def _compute_pressure(alt_m: float, lat: float, month: int, r_air: float, g0: float) -> float:
+def _hydrostatic_integral(z_start: np.ndarray, z_end: np.ndarray, temp_nodes: np.ndarray) -> np.ndarray:
     """
-    Compute pressure by numerical integration of hydrostatic equation.
+    Integral of g(z) / (R T(z)) dz from z_start to z_end (same table segment).
 
-    Uses: dp/dh = -ρg = -p*g/(R*T)
-    Integrated in small steps from sea level.
+    Hydrostatic equilibrium dp/dz = -rho g = -p g / (R T) gives
+    ln p(z_end) = ln p(z_start) - this integral. Gravity varies with geometric
+    altitude per report eq (17); T is linear in z within a table segment.
+
+    Args:
+        z_start: Lower limits [m] (array).
+        z_end: Upper limits [m] (array, same shape, same segment as z_start).
+        temp_nodes: Temperature [K] at the altitude breakpoints.
+
+    Returns:
+        The integral (dimensionless), same shape as the limits.
     """
-    p = 101325.0  # Sea level pressure [Pa]
-    h = 0.0
-    dh = 100.0  # Step size [m]
 
-    while h < alt_m:
-        h_step = min(dh, alt_m - h)
-        T = _interp_temp(h / 1000.0, lat, month)
-        # dp/dh = -p * g / (R * T)
-        dp_dh = -p * g0 / (r_air * T)
-        p += dp_dh * h_step
-        h += h_step
+    # Gauss-Legendre points mapped onto each interval (one column per point)
+    half_width = 0.5 * (z_end - z_start)
+    center = 0.5 * (z_end + z_start)
+    z_points = center[..., None] + half_width[..., None] * _GAUSS_X
 
-        if p <= 0:
-            p = 1e-10
-            break
+    # integrand g(z) / (R T(z)) at the points
+    temp_points = np.interp(z_points, _Z_NODES, temp_nodes)
+    integrand = gravity(z_points) / (R_AIR * temp_points)
 
-    return max(p, 1e-10)
+    # weighted sum
+    integral = half_width * (integrand @ _GAUSS_W)
+
+    return integral
 
 
 # --------------------------------------------------
@@ -194,10 +209,16 @@ class CIRA86:
     """
     CIRA-86 (COSPAR International Reference Atmosphere 1986) model.
 
-    Unlike USSA76, this model accounts for:
-    - Latitude variation (0-90°)
-    - Seasonal/monthly variation
-    - Extended altitude range (0-120 km)
+    Temperature, pressure and density versus geometric altitude for a given
+    latitude and month:
+    - Altitude: 0 to 120 km (geometric), enforced
+    - Latitude: -90° to 90° accepted; the table covers -80° to 80° in 20°
+      steps (linear interpolation between them), and holds the ±80° profile
+      poleward of ±80°
+    - Hemispheres: separate Northern and Southern profiles (no mirroring)
+    - Months: January and July profiles; other months interpolated linearly
+      in the month number between them (December is 1/6 of the way to July)
+    - Temperature: linear in altitude between the 10 km table points
 
     Example:
         >>> from flow_state.atmosphere import CIRA86
@@ -206,17 +227,22 @@ class CIRA86:
         >>> print(f"T = {state.temp:.2f} K, p = {state.pres:.0f} Pa")
 
     Notes:
-        - Latitude symmetry assumed (Northern/Southern hemisphere same)
-        - Temperature data interpolated from tabulated values
-        - Pressure computed via hydrostatic integration
-        - Valid range: 0 to ~120 km
+        - The temperature table is an approximation of unverified origin
+          (values rounded to 5 K, not checked against the published CIRA-86
+          tables); it is to be replaced by those tables
+        - Pressure: hydrostatic integration of the temperature profile from
+          101325 Pa at sea level (all latitudes and months), with gravity
+          decreasing with altitude (US76 eq 17) and Gauss-Legendre quadrature
+          converged to round-off
+        - Gas constant R*/M0 = 287.0531 J/(kg K) of the US Standard Atmosphere
+          1976 at all altitudes: the drop of the mean molecular weight above
+          about 90 km is not modeled
     """
 
     # --------------------------------------------------
     # define attributes
     # --------------------------------------------------
-    R_AIR = 287.15    # Specific gas constant for air [J/(kg·K)]
-    G0 = 9.80665      # Standard gravity [m/s²]
+    altitude_range: ClassVar[tuple[float, float]] = (_Z_MIN, _Z_MAX)
 
     # --------------------------------------------------
     # initialize model with latitude and month
@@ -240,39 +266,57 @@ class CIRA86:
         self.latitude = latitude
         self.month = month
 
+        # temperature at the altitude breakpoints for this latitude and month
+        self._temp_nodes = _temperature_profile(latitude, month)
+
+        # ln p at the breakpoints: integrate segment by segment from sea level
+        segment_integrals = _hydrostatic_integral(_Z_NODES[:-1], _Z_NODES[1:], self._temp_nodes)
+        self._ln_pres_nodes = np.log(P0_SEA_LEVEL) - np.concatenate(([0.0], np.cumsum(segment_integrals)))
+
     # --------------------------------------------------
     # create callable interface for atmosphere model
     # --------------------------------------------------
-    def __call__(self, altitude: float) -> AtmosphereState:
+    def __call__(self, altitude: float | np.ndarray) -> AtmosphereState:
         """
         Compute atmospheric properties at a given geometric altitude.
 
         Args:
-            altitude: Geometric altitude [m]. Valid range: 0 to ~120,000 m.
+            altitude: Geometric altitude [m], a float or a numpy array.
+                Valid range: 0 to 120,000 m.
 
         Returns:
-            AtmosphereState with altitude, temperature, pressure, and density.
+            AtmosphereState with altitude, temperature, pressure, and density
+            (floats for a float input, arrays of the input's shape otherwise).
 
         Raises:
-            ValueError: If altitude is negative or exceeds 120 km.
+            ValueError: If an altitude is outside 0 to 120 km or not finite.
         """
-        if altitude < 0:
-            raise ValueError(f"Altitude must be non-negative, got {altitude} m")
-        if altitude > 120000:
-            raise ValueError(f"Altitude must be <= 120 km for CIRA86, got {altitude} m")
-
-        alt_km = altitude / 1000.0
+        # convert to array, then validate inputs
+        z = np.asarray(altitude, dtype=float)
+        check_altitude_range(z, _Z_MIN, _Z_MAX, "CIRA86")
 
         # Get temperature from interpolated tables
-        temp = _interp_temp(alt_km, self.latitude, self.month)
+        temp = np.interp(z, _Z_NODES, self._temp_nodes)
 
-        # Compute pressure via hydrostatic integration
-        pres = _compute_pressure(altitude, self.latitude, self.month, self.R_AIR, self.G0)
+        # Compute pressure via hydrostatic integration: from the breakpoint
+        # below each altitude up to the altitude
+        segment = np.clip(np.searchsorted(_Z_NODES, z, side="right") - 1, 0, len(_Z_NODES) - 2)
+        z_below = _Z_NODES[segment]
+        ln_pres = self._ln_pres_nodes[segment] - _hydrostatic_integral(z_below, z, self._temp_nodes)
+        pres = np.exp(ln_pres)
 
         # Density from ideal gas law
-        dens = pres / (self.R_AIR * temp)
+        dens = pres / (R_AIR * temp)
 
-        return AtmosphereState(altitude=altitude, temp=temp, pres=pres, dens=dens)
+        # scalar input gives floats
+        state = AtmosphereState(
+            altitude=match_input_shape(z, altitude),
+            temp=match_input_shape(temp, altitude),
+            pres=match_input_shape(pres, altitude),
+            dens=match_input_shape(dens, altitude),
+        )
+
+        return state
 
     # --------------------------------------------------
     # set return string representation for debugging

@@ -9,15 +9,21 @@ Inputs:
     Freestream temperature: 55 K
 """
 
+# --------------------------------------------------
+# load necessary modules
+# --------------------------------------------------
 from flow_state import solve
 from flow_state.io import summary, write_flow_conditions_dat, write_json
 
 # --------------------------------------------------
 # define inputs
 # --------------------------------------------------
-mach = 8.0          # mach number [-]
-re1 = 10e6          # unit reynolds number [1/m]
-temp_inf = 55.0     # freestream temperature [K]
+# mach number [-]
+mach = 8.0
+# unit reynolds number [1/m]
+re1 = 10e6
+# freestream temperature [K]
+temp_inf = 55.0
 
 # --------------------------------------------------
 # solve for flow state

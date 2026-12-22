@@ -27,6 +27,8 @@ classifiers = [
 keywords = ["compressible-flow", "aerodynamics", "gas-dynamics", "cfd"]
 
 dependencies = [
+    "atmosphere-models>=0.1.1",
+    "gas-models>=0.1.0",
     "h5py>=3.10.0",
     "numpy>=1.24",
     "typer>=0.9.0",
@@ -55,7 +57,7 @@ Documentation = "https://hypersonic-aero.github.io/flow-state"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"flow_state" = ["examples/*/*", "atmosphere/data/*.csv"]
+"flow_state" = ["examples/*/*"]
 
 [tool.setuptools_scm]
 

@@ -11,7 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from flow_state.transport import TransportSpec
+from gas_models.transport import TransportSpec
+
 from flow_state.turbulence import KolmogorovScales, TaylorScales
 
 # --------------------------------------------------
@@ -66,34 +67,43 @@ _UNITS: dict[str, str] = {
 # --------------------------------------------------
 
 
-@dataclass
+@dataclass(slots=True)
 class FlowState:
     """
     Complete flow state representation.
 
-    All quantities are in SI units:
-        - pres: pressure [Pa]
-        - temp: temperature [K]
-        - dens: density [kg/m^3]
-        - a: speed of sound [m/s]
-        - mach: Mach number [-]
-        - uvel: velocity [m/s]
-        - mu: dynamic viscosity [Pa*s]
-        - nu: kinematic viscosity [m^2/s]
-        - cp: specific heat at constant pressure [J/(kg K)]
-        - cv: specific heat at constant volume [J/(kg K)]
-        - gamma: ratio of specific heats [-]
-        - r_gas: specific gas constant [J/(kg K)]
-        - pr: Prandtl number [-]
-        - re1: unit Reynolds number [1/m]
-        - lref: reference length scale [m]
-        - tref: reference time scale [s]
-        - pres_stag: stagnation pressure [Pa]
-        - temp_stag: stagnation temperature [K]
-        - dens_stag: stagnation density [kg/m^3]
-        - enth_stag: stagnation enthalpy [J/kg]
-        - kolmogorov: Kolmogorov turbulence scales
-        - taylor: Taylor microscale
+    All quantities are in SI units; a field is None where the inputs do not
+    give it (no velocity, no transport model, no atmosphere).
+
+    Attributes:
+        gas_model: Name of the gas model ("air", "nitrogen", ...)
+        transport_model: Viscosity model as a spec (type and parameters)
+        pres: Static pressure [Pa]
+        temp: Static temperature [K]
+        dens: Density [kg/m^3]
+        a: Speed of sound [m/s]
+        mach: Mach number [-]
+        uvel: Velocity [m/s]
+        mu: Dynamic viscosity [Pa*s]
+        nu: Kinematic viscosity [m^2/s]
+        cp: Specific heat at constant pressure [J/(kg K)]
+        cv: Specific heat at constant volume [J/(kg K)]
+        gamma: Ratio of specific heats [-]
+        r_gas: Specific gas constant [J/(kg K)]
+        pr: Prandtl number [-]
+        re1: Unit Reynolds number [1/m]
+        lref: Reference length scale [m]
+        tref: Reference time scale lref / uvel [s]
+        pres_stag: Stagnation pressure [Pa]
+        temp_stag: Stagnation temperature [K]
+        dens_stag: Stagnation density [kg/m^3]
+        enth_stag: Stagnation enthalpy [J/kg]
+        kolmogorov: Kolmogorov turbulence scales
+        taylor: Taylor microscale and its Reynolds number
+        altitude: Geometric altitude [m], for states from an atmosphere model
+        atmosphere_model: Name of the atmosphere model used
+        notes: Free text stored with the state
+        provenance: Builder, inputs and metadata the state was made from
     """
 
     # --------------------------------------------------
@@ -128,7 +138,8 @@ class FlowState:
 
     # reference length scale (for turbulence scales)
     lref: float = 1.0
-    tref: float | None = None  # reference time scale [s] = lref / uvel
+    # reference time scale [s] = lref / uvel
+    tref: float | None = None
 
     # stagnation (total) conditions - computed from static + Mach via isentropic relations
     pres_stag: float | None = None
@@ -153,13 +164,31 @@ class FlowState:
     # --------------------------------------------------
 
     def __str__(self) -> str:
-        """Return a human-readable summary."""
+        """
+        Return a human-readable summary.
+
+        Returns:
+            The multi-line summary of flow_state.io.summary.
+        """
+
+        # imported here: flow_state.io.print_summary imports this module, so a
+        # top-level import would be circular
         from flow_state.io.print_summary import summary
 
-        return summary(self)
+        text = summary(self)
+
+        return text
 
     def __repr__(self) -> str:
-        """Return a concise representation for debugging."""
+        """
+        Return a concise representation for debugging.
+
+        Returns:
+            Mach number, altitude (for flight states), pressure, temperature
+            and unit Reynolds number (when known) in one line.
+        """
+
+        # the always-present values, with altitude and re1 where known
         parts = [f"FlowState(mach={self.mach}"]
         if self.altitude is not None:
             parts.append(f"altitude={self.altitude:.0f}")
@@ -167,7 +196,9 @@ class FlowState:
         parts.append(f"temp={self.temp:.1f}")
         if self.re1 is not None:
             parts.append(f"re1={self.re1:.3g}")
-        return ", ".join(parts) + ")"
+        representation = ", ".join(parts) + ")"
+
+        return representation
 
     # --------------------------------------------------
     # serialization methods
@@ -184,10 +215,46 @@ class FlowState:
     # --------------------------------------------------
 
     def _with_unit(self, key: str, value: float | None) -> list | None:
-        """Return [value, unit] or None if value is None."""
+        """
+        Pair a value with its SI unit for serialization.
+
+        Args:
+            key: Field name, a key of _UNITS.
+            value: The field's value, or None.
+
+        Returns:
+            [value, unit], or None if value is None.
+        """
+
+        # a missing value stays None; any other gets its unit
         if value is None:
-            return None
-        return [value, _UNITS[key]]
+            pair = None
+        else:
+            pair = [value, _UNITS[key]]
+
+        return pair
+
+    def _scales_to_dict(
+        self, scales: KolmogorovScales | TaylorScales | None, keys: list[str]
+    ) -> dict[str, list | None] | None:
+        """
+        Turbulence scales as a dict of [value, unit] pairs.
+
+        Args:
+            scales: Kolmogorov or Taylor scales, or None.
+            keys: Field names of the scales, in output order.
+
+        Returns:
+            {name: [value, unit]} for each key, or None if scales is None.
+        """
+
+        # no scales stay None; otherwise each field with its unit
+        if scales is None:
+            scales_dict = None
+        else:
+            scales_dict = {key: self._with_unit(key, getattr(scales, key)) for key in keys}
+
+        return scales_dict
 
     @staticmethod
     def _value_from_unit_pair(
@@ -196,7 +263,23 @@ class FlowState:
         *,
         required: bool,
     ) -> float | None:
-        """Extract a numeric value from a canonical ``[value, unit]`` pair."""
+        """
+        Extract a numeric value from a canonical ``[value, unit]`` pair.
+
+        Args:
+            data: Serialized dictionary (FlowState.to_dict format).
+            key: Field name to read.
+            required: If true, the field may not be null.
+
+        Returns:
+            The value as a float, or None for a null optional field.
+
+        Raises:
+            KeyError: If the field is missing.
+            TypeError: If the field is not a [value, unit] pair (or is null
+                while required), or its value is not numeric.
+            ValueError: If the unit is not the field's SI unit.
+        """
 
         # read
         value_with_unit = data[key]
@@ -333,20 +416,21 @@ class FlowState:
         Each numeric value is output as [value, "unit"] for self-documentation
         and downstream tool safety. Nested NamedTuples (kolmogorov, taylor)
         are converted to dicts with the same format.
+
+        Returns:
+            The serialized state; FlowState.from_dict rebuilds it.
         """
 
-        # helper for kolmogorov/taylor nested dicts
-        def scales_dict(scales, keys):
-            if scales is None:
-                return None
-            return {k: self._with_unit(k, getattr(scales, k)) for k in keys}
+        # the transport model as its spec dict, if there is one
+        if self.transport_model is not None:
+            transport_dict = self.transport_model.to_dict()
+        else:
+            transport_dict = None
 
-        return {
+        state_dict = {
             # model information
             "gas_model": self.gas_model,
-            "transport_model": (
-                self.transport_model.to_dict() if self.transport_model is not None else None
-            ),
+            "transport_model": transport_dict,
             # static conditions
             "pres": self._with_unit("pres", self.pres),
             "temp": self._with_unit("temp", self.temp),
@@ -374,8 +458,8 @@ class FlowState:
             "dens_stag": self._with_unit("dens_stag", self.dens_stag),
             "enth_stag": self._with_unit("enth_stag", self.enth_stag),
             # turbulence scales
-            "kolmogorov": scales_dict(self.kolmogorov, ["eta", "tau", "vel"]),
-            "taylor": scales_dict(self.taylor, ["lmbda", "re_lambda"]),
+            "kolmogorov": self._scales_to_dict(self.kolmogorov, ["eta", "tau", "vel"]),
+            "taylor": self._scales_to_dict(self.taylor, ["lmbda", "re_lambda"]),
             # atmosphere (if applicable)
             "altitude": self._with_unit("altitude", self.altitude),
             "atmosphere_model": self.atmosphere_model,
@@ -383,3 +467,5 @@ class FlowState:
             "notes": self.notes,
             "provenance": self.provenance,
         }
+
+        return state_dict

@@ -13,7 +13,7 @@ lref = 1.0
 [atmosphere]
 # model name (ussa76, cira86)
 model = "cira86"
-# latitude [deg], -90 to 90 (north positive)
+# latitude [deg], -80 to 80 (north positive)
 latitude = 70
 # month of the year, 1 to 12
 month = 1

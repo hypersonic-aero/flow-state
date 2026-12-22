@@ -4,11 +4,12 @@ Equations and models implemented in `flow_state`. Theory is provided for each co
 
 ## Contents
 
-- [Gas Properties](gas-properties.md): R, γ, cp, cv, equation of state
-- [Gas Models](gas-models.md): Perfect gas, Park, Equilibrium air
 - [Definitions](definitions.md): Speed of sound, Mach number, Reynolds number
 - [Isentropic Relations](isentropic.md): Stagnation-to-static ratios
-- [Transport Models](transport.md): Viscosity laws (Sutherland, Keyes, etc.)
-- [Atmosphere Models](atmosphere-models.md): USSA76 and CIRA86
+
+The models `flow_state` uses are packages of their own, with their theory in their documentation:
+
+- [gas-models](https://hypersonic-aero.github.io/gas-models/theory/): gas properties (R, γ, cp, cv), gas models (perfect gas, Park, equilibrium air), viscosity laws (Sutherland, Keyes, power law)
+- [atmosphere-models](https://hypersonic-aero.github.io/atmosphere-models/theory/): USSA76 and CIRA86, and how they compare
 
 

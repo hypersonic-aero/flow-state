@@ -1,4 +1,4 @@
-# BSD-3-Clause License - see LICENSE file
+# GPL-3.0-or-later - see LICENSE
 
 # --------------------------------------------------
 # site metadata
@@ -109,24 +109,20 @@ nav:
     - CLI: user-guide/cli.md
   - Theory:
     - theory/index.md
-    - Gas Properties: theory/gas-properties.md
-    - Gas Models: theory/gas-models.md
     - Definitions: theory/definitions.md
     - Isentropic Relations: theory/isentropic.md
-    - Transport Models: theory/transport.md
-    - Atmosphere Models: theory/atmosphere-models.md
-    - Atmosphere Comparison: theory/atmosphere-comparison.md
   - CLI Reference: cli-reference.md
   - API Reference:
     - api/index.md
     - Architecture: api/architecture.md
     - FlowState: api/core.md
     - Solvers: api/solvers.md
-    - Atmosphere: api/atmosphere.md
-    - Transport: api/transport.md
   - Validation and Verification:
     - vnv/index.md
     - Verification: vnv/verification/index.md
     - Validation: vnv/validation/index.md
   - Examples: examples.md
   - Nomenclature: nomenclature.md
+  - Related Packages:
+    - gas-models: https://hypersonic-aero.github.io/gas-models
+    - atmosphere-models: https://hypersonic-aero.github.io/atmosphere-models

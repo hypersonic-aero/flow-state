@@ -92,12 +92,14 @@ Altitudes are geometric, in meters above sea level; the default atmosphere is th
     Same STORT trajectory point using CIRA-86 with latitude/month:
 
     ```python
-    from flow_state import solve, atmosphere
+    from atmosphere_models import CIRA86
+
+    from flow_state import solve
     from flow_state.io import summary
 
     # STORT trajectory point with CIRA-86
     # Mach 6, altitude 30 km, mid-latitude summer
-    cira = atmosphere.CIRA86(latitude=35, month=7)
+    cira = CIRA86(latitude=35, month=7)
     state = solve(
         mach=6.0,
         altitude=30_000,
@@ -199,7 +201,7 @@ Altitudes are geometric, in meters above sea level; the default atmosphere is th
     [atmosphere]
     # model name (ussa76, cira86)
     model = "cira86"
-    # latitude [deg], -90 to 90 (north positive)
+    # latitude [deg], -80 to 80 (north positive)
     latitude = 35
     # month of the year, 1 to 12
     month = 7

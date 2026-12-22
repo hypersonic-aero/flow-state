@@ -22,6 +22,28 @@ logger = logging.getLogger(__name__)
 
 
 # --------------------------------------------------
+# helper: a command-line value with its unit option
+# --------------------------------------------------
+def _with_unit(value: float, unit: str | None) -> float | tuple[float, str]:
+    """
+    A command-line value as solve() takes it.
+
+    Args:
+        value: The number given.
+        unit: Its unit option, or None for SI units.
+
+    Returns:
+        (value, unit) if a unit is given, otherwise the number (SI units).
+    """
+    if unit:
+        given = (value, unit)
+    else:
+        given = value
+
+    return given
+
+
+# --------------------------------------------------
 # subcommand: run
 # --------------------------------------------------
 def cmd_run(
@@ -130,7 +152,10 @@ def cmd_run(
     has_direct_options = len(given_inputs) > 0
 
     # without flow inputs on the command line, they come from the config file
-    config_path = config if config else Path(DEFAULT_CONFIG)
+    if config:
+        config_path = config
+    else:
+        config_path = Path(DEFAULT_CONFIG)
 
     # check: a unit option needs its value (a unit alone would be ignored)
     unit_options = [
@@ -180,17 +205,17 @@ def cmd_run(
         if mach is not None:
             solve_kwargs["mach"] = mach
         if uvel is not None:
-            solve_kwargs["uvel"] = (uvel, uvel_unit) if uvel_unit else uvel
+            solve_kwargs["uvel"] = _with_unit(uvel, uvel_unit)
         if pres_stag is not None:
-            solve_kwargs["pres_stag"] = (pres_stag, pres_stag_unit) if pres_stag_unit else pres_stag
+            solve_kwargs["pres_stag"] = _with_unit(pres_stag, pres_stag_unit)
         if temp_stag is not None:
             solve_kwargs["temp_stag"] = temp_stag
         if altitude is not None:
-            solve_kwargs["altitude"] = (altitude, altitude_unit) if altitude_unit else altitude
+            solve_kwargs["altitude"] = _with_unit(altitude, altitude_unit)
         if pres is not None:
-            solve_kwargs["pres"] = (pres, pres_unit) if pres_unit else pres
+            solve_kwargs["pres"] = _with_unit(pres, pres_unit)
         if temp is not None:
-            solve_kwargs["temp"] = (temp, temp_unit) if temp_unit else temp
+            solve_kwargs["temp"] = _with_unit(temp, temp_unit)
         if re1 is not None:
             solve_kwargs["re1"] = re1
         if gas is not None:
@@ -203,9 +228,9 @@ def cmd_run(
         # read the solver inputs from the config file (default: flow_config.toml)
         # check: the config exists, otherwise point to `flow-state init`
         if not config_path.exists():
-            typer.echo(f"Error: {config_path} not found.", err=True)
             typer.echo(
-                "Provide direct options (--mach, etc.) or run 'flow-state init' to create a config.",
+                f"error: {config_path} not found; give the flow inputs as options "
+                "(--mach, ...) or run 'flow-state init' to create a config",
                 err=True,
             )
             raise typer.Exit(1)
@@ -214,14 +239,14 @@ def cmd_run(
         try:
             solve_kwargs = read_config(config_path)
         except (OSError, ValueError) as error:
-            typer.echo(f"Error parsing {config_path}: {error}", err=True)
+            typer.echo(f"error: {config_path}: {error}", err=True)
             raise typer.Exit(1) from error
 
     # compute the flow state
     try:
         state = solve(**solve_kwargs)
     except (ValueError, TypeError) as error:
-        typer.echo(f"Error computing flow state: {error}", err=True)
+        typer.echo(f"error: could not compute the flow state: {error}", err=True)
         raise typer.Exit(1) from error
 
     # debug output for devs

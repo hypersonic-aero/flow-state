@@ -10,15 +10,18 @@ Inputs:
     Unit Reynolds number: 12.8e6 1/m
 """
 
+# --------------------------------------------------
+# load necessary modules
+# --------------------------------------------------
 from flow_state import io, solve
-
-#rom flow_state.io import summary, write_json
 
 # --------------------------------------------------
 # define inputs
 # --------------------------------------------------
-mach = 5.3              # mach number [-]
-re1 = 12.8e6            # unit reynolds number [1/m]
+# mach number [-]
+mach = 5.3
+# unit reynolds number [1/m]
+re1 = 12.8e6
 
 # --------------------------------------------------
 # solve for flow state (finds altitude automatically)

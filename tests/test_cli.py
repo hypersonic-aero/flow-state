@@ -8,16 +8,10 @@ import h5py
 import pytest
 from typer.testing import CliRunner
 
-from flow_state.cli import app, cli
+from flow_state.cli import app
 from flow_state.io.examples import list_examples
 
 runner = CliRunner()
-
-
-def test_cli_alias_preserves_console_entry_point() -> None:
-    """The historical ``flow_state.cli:cli`` entry point remains valid."""
-
-    assert cli is app
 
 
 def test_help_lists_commands() -> None:
@@ -60,7 +54,7 @@ def test_init_refuses_to_overwrite_existing_file(tmp_path) -> None:
     result = runner.invoke(app, ["init", "--output", str(output_path)])
 
     assert result.exit_code == 1
-    assert "Use --force to overwrite" in result.output
+    assert "use --force to overwrite" in result.output
     assert output_path.read_text() == "existing"
 
 

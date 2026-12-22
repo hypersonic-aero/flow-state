@@ -10,7 +10,7 @@ The speed of sound in a perfect gas:
 a = \sqrt{\gamma R T}
 \]
 
-See [Gas Properties](gas-properties.md) for values of \(\gamma\) and \(R\).
+See [Gas Properties](https://hypersonic-aero.github.io/gas-models/theory/gas-properties/) in the gas-models documentation for values of \(\gamma\) and \(R\).
 
 ## Mach Number
 
@@ -28,7 +28,7 @@ The unit Reynolds number (Reynolds number per unit length):
 \text{Re}_1 = \frac{\rho U}{\mu}
 \]
 
-where \(\mu\) is the dynamic viscosity. See [Transport Models](transport.md) for viscosity laws.
+where \(\mu\) is the dynamic viscosity. See [Transport Models](https://hypersonic-aero.github.io/gas-models/theory/transport/) in the gas-models documentation for viscosity laws.
 
 The Reynolds number based on a reference length \(L\):
 

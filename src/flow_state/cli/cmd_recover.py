@@ -42,7 +42,7 @@ def cmd_recover(
     try:
         state = recover_from_hdf5(input_file)
     except (FileNotFoundError, OSError, TypeError, ValueError) as error:
-        typer.echo(f"Error recovering flow state: {error}", err=True)
+        typer.echo(f"error: could not recover a flow state: {error}", err=True)
         raise typer.Exit(1) from error
 
     # write the flow-state JSON

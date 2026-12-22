@@ -9,9 +9,10 @@ tests for flow state builders (from_mach_pres_temp, from_mach_altitude_atmospher
 import math
 
 import pytest
+from gas_models.constants import R_AIR
+from gas_models.thermo import PerfectGas
+from gas_models.transport import Sutherland
 
-from flow_state.constants import R_AIR
-from flow_state.gas import PerfectGas
 from flow_state.isentropic import stag_to_stat
 from flow_state.solvers import (
     from_mach_altitude_atmosphere,
@@ -19,7 +20,6 @@ from flow_state.solvers import (
     from_mach_pres_temp,
     solve,
 )
-from flow_state.transport import Sutherland
 
 # --------------------------------------------------
 # tests for solve() with static conditions

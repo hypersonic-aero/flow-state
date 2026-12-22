@@ -23,8 +23,8 @@ class TestKolmogorovScales:
     def test_basic_calculation(self) -> None:
         """basic Kolmogorov scale calculation"""
         nu = 1.5e-5  # kinematic viscosity [m²/s]
-        U = 100.0    # velocity [m/s]
-        L = 1.0      # length [m]
+        U = 100.0  # velocity [m/s]
+        L = 1.0  # length [m]
 
         scales = kolmogorov_scales(nu, U, L)
 

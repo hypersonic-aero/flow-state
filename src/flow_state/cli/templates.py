@@ -25,9 +25,12 @@ CONFIG_TEMPLATE = """\
 # --------------------------------------------------
 
 # Option 1: Mach + stagnation conditions (wind tunnel)
+# mach number [-]
 mach = 6.0
-pres_stag = [140, "psi"]  # or 965266.0 for Pa
-temp_stag = 420           # Kelvin
+# stagnation pressure: [value, "unit"], or a number in Pa (965266.0)
+pres_stag = [140, "psi"]
+# stagnation temperature [K]
+temp_stag = 420
 
 # Option 2: Altitude + Mach (flight conditions)
 # geometric altitude above sea level (US Standard Atmosphere 1976 by default)
@@ -36,8 +39,11 @@ temp_stag = 420           # Kelvin
 # mach = 0.8
 
 # Option 3: Static conditions
-# pres = 101325    # Pa
-# temp = 300       # K
+# static pressure [Pa]
+# pres = 101325
+# static temperature [K]
+# temp = 300
+# mach number [-]
 # mach = 2.0
 
 # Option 4: Altitude + velocity (flight conditions; Mach = uvel / a at that altitude)
@@ -49,13 +55,16 @@ temp_stag = 420           # Kelvin
 # --------------------------------------------------
 # Reference length scale (for turbulence scales)
 # --------------------------------------------------
-lref = 1.0  # [m]
+# reference length [m]
+lref = 1.0
 
 # --------------------------------------------------
 # Gas model (optional, default: "air")
 # --------------------------------------------------
-# gas = "air"       # calorically perfect air (gamma=1.4, R=287.05)
-# gas = "n2"        # nitrogen (gamma=1.4, R=296.8, Sutherland nitrogen)
+# calorically perfect air (gamma=1.4, R=287.05)
+# gas = "air"
+# nitrogen (gamma=1.4, R=296.8, Sutherland nitrogen)
+# gas = "n2"
 
 # --------------------------------------------------
 # Optional notes

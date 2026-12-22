@@ -34,7 +34,7 @@ def cmd_examples(
         width = max(len(example_name) for example_name in [*examples, "<name>"])
         typer.echo("")
         typer.echo(f"  {'<name>':<{width}}  description")
-        typer.echo(f"  {'-'*width}  {'-'*11}")
+        typer.echo(f"  {'-' * width}  {'-' * 11}")
         for example_name, description in examples.items():
             typer.echo(f"  {example_name:<{width}}  {description}")
         typer.echo("")

@@ -12,6 +12,8 @@ import json
 import re
 from pathlib import Path
 
+import tomli_w
+
 from flow_state.core import FlowState
 
 # --------------------------------------------------
@@ -31,7 +33,10 @@ def write_json(state: FlowState, path: str | Path, indent: int = 2) -> None:
         path: path to the output JSON file
         indent: indentation level for pretty-printing (default: 2)
     """
+    # convert to Path object
     path = Path(path)
+
+    # serialize
     text = json.dumps(state.to_dict(), indent=indent)
 
     # collapse 2-element arrays like [value, "unit"] to single line
@@ -39,13 +44,15 @@ def write_json(state: FlowState, path: str | Path, indent: int = 2) -> None:
     text = re.sub(
         r'\[\n\s+([^,\[\]]+),\n\s+"([^"]*)"\n\s+\]',
         r'[\1, "\2"]',
-        text
+        text,
     )
+
+    # write
     path.write_text(text)
 
 
 # --------------------------------------------------
-# write TOML output (optional, requires tomli_w)
+# write TOML output
 #
 # writes a FlowState to a TOML file using FlowState.to_dict()
 # --------------------------------------------------
@@ -60,15 +67,10 @@ def write_toml(state: FlowState, path: str | Path) -> None:
         path: path to the output TOML file
 
     Fields that are not set (None) are left out: TOML has no null value.
-
-    Raises:
-        ImportError: if tomli_w is not installed
     """
+
+    # convert to Path object
     path = Path(path)
-    try:
-        import tomli_w
-    except ImportError:
-        raise ImportError("tomli_w is required for TOML output: pip install tomli-w")
 
     # leave out unset fields (TOML has no null), then write
     state_dict = _drop_none(state.to_dict())

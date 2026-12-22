@@ -13,16 +13,23 @@ Inputs:
     Stagnation temperature: 420 K
 """
 
+# --------------------------------------------------
+# load necessary modules
+# --------------------------------------------------
 from flow_state import solve
 from flow_state.io import summary, write_json
 
 # --------------------------------------------------
 # define inputs
 # --------------------------------------------------
-mach = 6.0              # mach number [-]
-pres_stag_psi = 140.0   # stagnation pressure [psi]
-temp_stag = 420.0       # stagnation temperature [K]
-lref = 1.0              # reference length [m]
+# mach number [-]
+mach = 6.0
+# stagnation pressure [psi]
+pres_stag_psi = 140.0
+# stagnation temperature [K]
+temp_stag = 420.0
+# reference length [m]
+lref = 1.0
 
 # --------------------------------------------------
 # solve for flow state

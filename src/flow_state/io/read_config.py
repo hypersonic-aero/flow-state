@@ -42,8 +42,9 @@ def read_config(path: Path) -> dict[str, Any]:
         tomllib.TOMLDecodeError: if config file is invalid TOML
         ValueError: if the config doesn't validate
     """
-    with open(path, "rb") as f:
-        cfg = tomllib.load(f)
+    # read
+    with open(path, "rb") as handle:
+        cfg = tomllib.load(handle)
 
     # validate the config (pydantic's ValidationError reworded as one line per key)
     try:
@@ -61,7 +62,15 @@ def read_config(path: Path) -> dict[str, Any]:
 # helper: readable validation errors
 # --------------------------------------------------
 def _format_validation_error(error: ValidationError) -> str:
-    """One ``key: message`` line per problem, without pydantic's URLs."""
+    """
+    One ``key: message`` line per problem, without pydantic's URLs.
+
+    Args:
+        error: The validation error of FlowConfig.
+
+    Returns:
+        "invalid config:", then one indented line per problem.
+    """
 
     # collect a line per error, located by its (dotted) key
     lines = ["invalid config:"]
@@ -70,4 +79,6 @@ def _format_validation_error(error: ValidationError) -> str:
         message = item["msg"].removeprefix("Value error, ")
         lines.append(f"  {location}: {message}")
 
-    return "\n".join(lines)
+    text = "\n".join(lines)
+
+    return text

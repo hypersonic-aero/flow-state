@@ -8,16 +8,17 @@ tests for io functions (read_config, write_json)
 
 import json
 import tempfile
+from importlib.resources import as_file, files
 from pathlib import Path
 
 import pytest
+from gas_models.transport import Sutherland, transport_model_from_dict
 
 from flow_state.io import read_config, read_json, write_json
 from flow_state.io.legacy_dat import write_flow_conditions_dat
 from flow_state.io.print_summary import summary
 from flow_state.io.write_data import write_toml
 from flow_state.solvers import solve
-from flow_state.transport import Sutherland, transport_model_from_dict
 
 # --------------------------------------------------
 # tests for write_json
@@ -198,8 +199,12 @@ notes = "Test case"
 # --------------------------------------------------
 
 # shipped example configs and the template written by `flow-state init`
-EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "src" / "flow_state" / "examples"
-EXAMPLE_CONFIGS = sorted(EXAMPLES_DIR.glob("*/flow_config.toml"))
+# (the installed package's examples, found through importlib.resources, so the
+# tests run the same from the source tree and from an installed wheel)
+EXAMPLES_ROOT = files("flow_state") / "examples"
+EXAMPLE_NAMES = sorted(
+    entry.name for entry in EXAMPLES_ROOT.iterdir() if (entry / "flow_config.toml").is_file()
+)
 
 
 def _write_config(tmp_path: Path, text: str) -> Path:
@@ -215,7 +220,7 @@ class TestConfigValidation:
     @pytest.mark.parametrize(
         ("config_text", "key", "message"),
         [
-            # typo of an optional key: used to be ignored silently
+            # typo of an optional key: rejected, not ignored
             ("mach = 6.0\npres = 600.0\ntemp = 50.0\nlrefs = 0.5\n", "lrefs", "Extra inputs"),
             # typo of an input key
             ('mach = 6.0\npres_stg = [140, "psi"]\ntemp_stag = 420\n', "pres_stg", "Extra inputs"),
@@ -227,19 +232,30 @@ class TestConfigValidation:
             # unknown gas
             ('mach = 6.0\npres = 600.0\ntemp = 50.0\ngas = "argon"\n', "gas", "argon"),
             # [atmosphere] table: range and unknown key
-            ("mach = 6.0\naltitude = 30000\n[atmosphere]\nmodel = \"cira86\"\nmonth = 13\n",
-             "atmosphere.month", "less than or equal to 12"),
-            ("mach = 6.0\naltitude = 30000\n[atmosphere]\nlatitud = 30\n",
-             "atmosphere.latitud", "Extra inputs"),
+            (
+                'mach = 6.0\naltitude = 30000\n[atmosphere]\nmodel = "cira86"\nmonth = 13\n',
+                "atmosphere.month",
+                "less than or equal to 12",
+            ),
+            (
+                "mach = 6.0\naltitude = 30000\n[atmosphere]\nlatitud = 30\n",
+                "atmosphere.latitud",
+                "Extra inputs",
+            ),
             # [meta] has free keys, but the top level does not (metadata is a typo)
-            ('mach = 6.0\npres = 600.0\ntemp = 50.0\n[metadata]\ncase = "a"\n',
-             "metadata", "Extra inputs"),
+            (
+                'mach = 6.0\npres = 600.0\ntemp = 50.0\n[metadata]\ncase = "a"\n',
+                "metadata",
+                "Extra inputs",
+            ),
             # meta must be a table
-            ('mach = 6.0\npres = 600.0\ntemp = 50.0\nmeta = "run 42"\n',
-             "meta", "dictionary"),
+            ('mach = 6.0\npres = 600.0\ntemp = 50.0\nmeta = "run 42"\n', "meta", "dictionary"),
             # the atmosphere given twice
-            ('mach = 6.0\naltitude = 30000\natm = "ussa76"\n[atmosphere]\nmodel = "cira86"\n',
-             "not both", "not both"),
+            (
+                'mach = 6.0\naltitude = 30000\natm = "ussa76"\n[atmosphere]\nmodel = "cira86"\n',
+                "not both",
+                "not both",
+            ),
         ],
     )
     def test_invalid_config_names_the_key(
@@ -257,7 +273,7 @@ class TestConfigValidation:
 
     def test_atmosphere_table_builds_cira86(self, tmp_path: Path) -> None:
         """an [atmosphere] table with options becomes a configured CIRA86 model"""
-        from flow_state.atmosphere import CIRA86
+        from atmosphere_models import CIRA86
 
         config_text = 'mach = 6.0\naltitude = 30000\n[atmosphere]\nmodel = "cira86"\nlatitude = 30.0\nmonth = 7\n'
         path = _write_config(tmp_path, config_text)
@@ -267,10 +283,16 @@ class TestConfigValidation:
         assert isinstance(kwargs["atm"], CIRA86)
         assert "atmosphere" not in kwargs
 
-    @pytest.mark.parametrize("example_path", EXAMPLE_CONFIGS, ids=lambda path: path.parent.name)
-    def test_shipped_examples_validate_and_solve(self, example_path: Path) -> None:
+    def test_examples_are_packaged(self) -> None:
+        """the package ships example configs (an empty list would skip the next test)"""
+        assert EXAMPLE_NAMES
+
+    @pytest.mark.parametrize("example_name", EXAMPLE_NAMES)
+    def test_shipped_examples_validate_and_solve(self, example_name: str) -> None:
         """every shipped example config validates and solves"""
-        kwargs = read_config(example_path)
+        resource = EXAMPLES_ROOT / example_name / "flow_config.toml"
+        with as_file(resource) as example_path:
+            kwargs = read_config(example_path)
 
         state = solve(**kwargs)
 
@@ -489,9 +511,6 @@ def test_every_writer_names_the_gas(tmp_path: Path, gas_name: str) -> None:
 class TestWriteTOML:
     """tests for TOML output"""
 
-    @pytest.mark.skip(
-        reason="write_toml broken: to_dict() contains None values that tomli_w cannot serialize"
-    )
     def test_write_toml_basic(self) -> None:
         """write a state to TOML and verify file exists"""
         # a flight state: the altitude and atmosphere fields are written too

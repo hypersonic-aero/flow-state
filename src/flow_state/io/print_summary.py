@@ -2,6 +2,9 @@
 Print human-readable summary of FlowState to terminal.
 """
 
+# --------------------------------------------------
+# load necessary modules
+# --------------------------------------------------
 from __future__ import annotations
 
 from flow_state.core import FlowState
@@ -15,7 +18,18 @@ from flow_state.core import FlowState
 
 
 def summary(state: FlowState) -> str:
-    """Return a human-readable summary of the flow state."""
+    """
+    Return a human-readable summary of the flow state.
+
+    Args:
+        state: The flow state.
+
+    Returns:
+        One line per property, with the optional ones (Mach number, velocity,
+        viscosities, Prandtl and Reynolds number, altitude) only when set.
+    """
+
+    # static state, always present
     lines = [
         "FlowState Summary",
         "=================",
@@ -25,6 +39,7 @@ def summary(state: FlowState) -> str:
         f"  a        = {state.a:.2f} m/s",
     ]
 
+    # kinematics and transport, where known
     if state.mach is not None:
         lines.append(f"  mach     = {state.mach:.4f}")
     if state.uvel is not None:
@@ -34,13 +49,17 @@ def summary(state: FlowState) -> str:
     if state.nu is not None:
         lines.append(f"  nu = {state.nu:.4e} m^2/s")
 
-    lines.extend([
-        f"  cp       = {state.cp:.2f} J/(kg K)",
-        f"  cv       = {state.cv:.2f} J/(kg K)",
-        f"  gamma    = {state.gamma:.4f}",
-        f"  r_gas    = {state.r_gas:.2f} J/(kg K)",
-    ])
+    # gas properties, always present
+    lines.extend(
+        [
+            f"  cp       = {state.cp:.2f} J/(kg K)",
+            f"  cv       = {state.cv:.2f} J/(kg K)",
+            f"  gamma    = {state.gamma:.4f}",
+            f"  r_gas    = {state.r_gas:.2f} J/(kg K)",
+        ]
+    )
 
+    # dimensionless numbers, where known
     if state.pr is not None:
         lines.append(f"  pr       = {state.pr:.4f}")
     if state.re1 is not None:
@@ -52,4 +71,6 @@ def summary(state: FlowState) -> str:
     if state.atmosphere_model is not None:
         lines.append(f"  atm_model= {state.atmosphere_model}")
 
-    return "\n".join(lines)
+    text = "\n".join(lines)
+
+    return text

@@ -83,7 +83,7 @@ uvel = [2000, "m/s"]
 [atmosphere]
 # model name (ussa76, cira86)
 model = "cira86"
-# latitude [deg], -90 to 90 (north positive)
+# latitude [deg], -80 to 80 (north positive)
 latitude = 35
 # month of the year, 1 to 12
 month = 7
@@ -116,7 +116,7 @@ Use either `atm` or this table, not both.
 | Key | Type | Description |
 |-----|------|-------------|
 | `model` | string | `"ussa76"` (default) or `"cira86"` |
-| `latitude` | float | Latitude for CIRA86 [deg], −90 to 90 (default 45) |
+| `latitude` | float | Latitude for CIRA86 [deg], −80 to 80 (default 45) |
 | `month` | int | Month for CIRA86, 1 to 12 (default 1) |
 
 TOML puts every key after a table header into that table, so keep the tables at the end of the file.

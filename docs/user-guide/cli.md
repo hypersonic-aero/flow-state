@@ -46,8 +46,12 @@ The command recognizes current attribute names such as `mach`, `re1`,
 short names embedded in descriptive attributes such as `m`, `p_inf`, `t_inf`,
 `p0`, and `t0`. It reports an error listing the recognized metadata when the
 file does not contain a complete solver input combination. The gas comes from
-a `gas_model` or `gas` attribute; without one, \(\gamma = 1.4\) with
-\(R = 287.0531\) or \(287.15\) J/(kg·K) is taken as air.
+the stated constants first: \(\gamma = 1.4\) with \(R = R^*/\mathcal{M}_0 =
+287.0531\) J/(kg·K) is air, and \(\gamma = 1.4\) with \(R = 296.8\) J/(kg·K) is
+nitrogen (to a relative \(10^{-6}\)); any other pair, such as \(R = 287.15\), is a
+perfect gas with the file's values, named after the `gas_model` or `gas`
+attribute and with that gas's viscosity. Without both constants, the gas comes
+from the `gas_model` or `gas` attribute.
 
 ## Flow Inputs as Options
 

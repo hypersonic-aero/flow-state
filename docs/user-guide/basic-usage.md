@@ -69,4 +69,4 @@ By default, `solve()` uses air with Sutherland viscosity. Air is a perfect gas w
 state = solve(mach=10, pres_stag=(1800, "psi"), temp_stag=1000, gas="n2")
 ```
 
-See [Theory → Gas Models](../theory/gas-models.md) for available models and temperature ranges.
+See [Gas Models](https://hypersonic-aero.github.io/gas-models/theory/gas-models/) in the gas-models documentation for available models and temperature ranges.

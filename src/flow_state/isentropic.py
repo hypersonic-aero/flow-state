@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from flow_state.constants import R_AIR
+from gas_models.constants import R_AIR
 
 
 # --------------------------------------------------
@@ -16,9 +16,12 @@ from flow_state.constants import R_AIR
 class StaticState(NamedTuple):
     """Static (freestream) thermodynamic state."""
 
-    pres: float  # Static pressure [Pa]
-    temp: float  # Static temperature [K]
-    dens: float  # Static density [kg/m^3]
+    # Static pressure [Pa]
+    pres: float
+    # Static temperature [K]
+    temp: float
+    # Static density [kg/m^3]
+    dens: float
 
 
 # --------------------------------------------------
@@ -27,9 +30,12 @@ class StaticState(NamedTuple):
 class StagnationState(NamedTuple):
     """Stagnation (total) thermodynamic state."""
 
-    pres: float  # Stagnation pressure [Pa]
-    temp: float  # Stagnation temperature [K]
-    dens: float  # Stagnation density [kg/m^3]
+    # Stagnation pressure [Pa]
+    pres: float
+    # Stagnation temperature [K]
+    temp: float
+    # Stagnation density [kg/m^3]
+    dens: float
 
 
 # --------------------------------------------------
@@ -77,13 +83,14 @@ def stag_to_stat(
     temp = temp_stag / factor
 
     # pressure ratio: pres/pres_stag = 1/(factor^exp_value)
-    pres = pres_stag / (factor ** exp_value)
+    pres = pres_stag / (factor**exp_value)
 
     # density from ideal gas law
     dens = pres / (r_gas * temp)
 
     # return static state
-    return StaticState(pres=pres, temp=temp, dens=dens)
+    static = StaticState(pres=pres, temp=temp, dens=dens)
+    return static
 
 
 # --------------------------------------------------
@@ -131,13 +138,14 @@ def stat_to_stag(
     temp_stag = temp * factor
 
     # pressure ratio: pres_stag/pres = factor^exp_value
-    pres_stag = pres * factor ** exp_value
+    pres_stag = pres * factor**exp_value
 
     # density from ideal gas law
     dens_stag = pres_stag / (r_gas * temp_stag)
 
     # return stagnation state
-    return StagnationState(pres=pres_stag, temp=temp_stag, dens=dens_stag)
+    stagnation = StagnationState(pres=pres_stag, temp=temp_stag, dens=dens_stag)
+    return stagnation
 
 
 # --------------------------------------------------
@@ -162,7 +170,8 @@ def pressure_ratio(mach: float, gamma: float = 1.4) -> float:
     exp_value = gamma / (gamma - 1.0)
 
     # return pressure ratio
-    return factor ** (-exp_value)
+    ratio = factor ** (-exp_value)
+    return ratio
 
 
 # --------------------------------------------------
@@ -184,7 +193,8 @@ def temperature_ratio(mach: float, gamma: float = 1.4) -> float:
     factor = 1.0 + 0.5 * (gamma - 1.0) * mach * mach
 
     # return temperature ratio
-    return 1.0 / factor
+    ratio = 1.0 / factor
+    return ratio
 
 
 # --------------------------------------------------
@@ -209,4 +219,5 @@ def density_ratio(mach: float, gamma: float = 1.4) -> float:
     exp_value = 1.0 / (gamma - 1.0)
 
     # return density ratio
-    return factor ** (-exp_value)
+    ratio = factor ** (-exp_value)
+    return ratio

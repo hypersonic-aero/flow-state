@@ -17,17 +17,26 @@ Inputs:
     Month: 1 (January - winter conditions)
 """
 
+# --------------------------------------------------
+# load necessary modules
+# --------------------------------------------------
 from pathlib import Path
 
-from flow_state import atmosphere, io, solve
+from atmosphere_models import CIRA86
+
+from flow_state import io, solve
 
 # --------------------------------------------------
 # define inputs
 # --------------------------------------------------
-mach = 5.3              # mach number [-]
-re1 = 12.8e6            # unit reynolds number [1/m]
-latitude = 70           # latitude [degrees]
-month = 1               # month of year (1-12)
+# mach number [-]
+mach = 5.3
+# unit reynolds number [1/m]
+re1 = 12.8e6
+# latitude [degrees]
+latitude = 70
+# month of year (1-12)
+month = 1
 
 # --------------------------------------------------
 # solve for flow state using CIRA86 atmosphere
@@ -35,7 +44,7 @@ month = 1               # month of year (1-12)
 state = solve(
     mach=mach,
     re1=re1,
-    atm=atmosphere.CIRA86(latitude=latitude, month=month),
+    atm=CIRA86(latitude=latitude, month=month),
 )
 
 # --------------------------------------------------

@@ -31,7 +31,7 @@ def cmd_init(
 
     # check: don't overwrite an existing configuration unless asked to
     if output.exists() and not force:
-        typer.echo(f"Error: {output} already exists. Use --force to overwrite", err=True)
+        typer.echo(f"error: {output} already exists; use --force to overwrite", err=True)
         raise typer.Exit(1)
 
     # write the template and tell the user the next step

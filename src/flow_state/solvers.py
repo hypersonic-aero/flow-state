@@ -18,19 +18,22 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
+from atmosphere_models import get_atmosphere_model
+from gas_models.registry import get_gas
+from gas_models.thermo import PerfectGas
+from gas_models.transport import Sutherland, TransportModel, transport_model_to_spec
 
-from flow_state.atmosphere import get_atmosphere_model
 from flow_state.core import FlowState
-from flow_state.gas import PerfectGas
 from flow_state.isentropic import stag_to_stat, stat_to_stag
 from flow_state.math_utils import bisect
-from flow_state.transport import (
-    Sutherland,
-    TransportModel,
-    transport_model_to_spec,
-)
 from flow_state.turbulence import kolmogorov_scales, taylor_scales
-from flow_state.units import convert_length, convert_pressure, convert_temperature, convert_velocity
+from flow_state.units import (
+    ValueWithUnit,
+    convert_length,
+    convert_pressure,
+    convert_temperature,
+    convert_velocity,
+)
 
 # --------------------------------------------------
 # constants
@@ -48,6 +51,9 @@ ALTITUDE_SEARCH_RANGE = (0.0, 86000.0)
 # upper end (the high-Mach side)
 MACH_SEARCH_RANGE = (0.01, 20.0)
 
+# Prandtl number of a state with a transport model, when none is given [-]
+DEFAULT_PR = 0.71
+
 
 # --------------------------------------------------
 # helper: resolve atmosphere model from string or callable
@@ -60,21 +66,36 @@ def _resolve_atmosphere(
     """
     Resolve atmosphere model from string name or callable.
 
+    Args:
+        atm: A model name ("ussa76", "cira86") or a callable atmosphere.
+
     Returns:
-        (callable, model_name) tuple
+        (callable, model_name) tuple: the name given; for an instance its
+        class name in lower case (CIRA86, USSA76); for a function its name;
+        "custom" for a lambda or anything without a name.
     """
+
+    # a name: the registered model of that name
     if isinstance(atm, str):
-        return get_atmosphere_model(atm), atm
-    # callable - try to get name from class
-    name = getattr(atm.__class__, "__name__", None)
-    if name and name not in ("function", "partial"):
-        # it's a class instance like CIRA86 or USSA76
-        return atm, name.lower()
-    # fallback to function name or "custom"
-    name = getattr(atm, "__name__", None)
-    if name is None or name == "<lambda>":
-        name = "custom"
-    return atm, name
+        atm_model = get_atmosphere_model(atm)
+        atm_name = atm
+    else:
+        atm_model = atm
+
+        # callable - try to get name from class
+        class_name = getattr(atm.__class__, "__name__", None)
+        if class_name and class_name not in ("function", "partial"):
+            # it's a class instance like CIRA86 or USSA76
+            atm_name = class_name.lower()
+        else:
+            # fallback to function name or "custom"
+            function_name = getattr(atm, "__name__", None)
+            if function_name is None or function_name == "<lambda>":
+                atm_name = "custom"
+            else:
+                atm_name = function_name
+
+    return atm_model, atm_name
 
 
 # --------------------------------------------------
@@ -89,12 +110,28 @@ def _compute_re1(
     gas: PerfectGas,
     transport: TransportModel,
 ) -> float:
-    """Compute unit Reynolds number from static conditions."""
+    """
+    Compute unit Reynolds number from static conditions.
+
+    Args:
+        pres: Static pressure [Pa]
+        temp: Static temperature [K]
+        mach: Mach number [-]
+        gas: Gas model
+        transport: Transport model
+
+    Returns:
+        Unit Reynolds number rho * U / mu [1/m]
+    """
+
+    # density, velocity and viscosity at the static state
     dens = gas.density(pres, temp)
     a = gas.sound_speed(temp)
     uvel = mach * a
     mu = transport.mu(temp)
-    return dens * uvel / mu
+    re1 = dens * uvel / mu
+
+    return re1
 
 
 # --------------------------------------------------
@@ -116,7 +153,28 @@ def _build_state(
     altitude: float | None = None,
     atmosphere_model: str | None = None,
 ) -> FlowState:
-    """Build FlowState from computed values."""
+    """
+    Build FlowState from computed values.
+
+    Args:
+        pres: Static pressure [Pa]
+        temp: Static temperature [K]
+        mach: Mach number [-], or None if uvel is given
+        uvel: Velocity [m/s], or None if mach is given (both None: at rest)
+        gas: Gas model
+        transport: Transport model, or None for no transport properties
+        pr: Prandtl number [-], or None for DEFAULT_PR
+        lref: Reference length scale [m] for turbulence scales
+        notes: Optional notes
+        provenance: Provenance dict of the builder
+        altitude: Geometric altitude [m], for states from an atmosphere model
+        atmosphere_model: Name of the atmosphere model used
+
+    Returns:
+        FlowState with every property the inputs give.
+    """
+
+    # thermodynamic properties of the gas at the static state
     dens = gas.density(pres, temp)
     a = gas.sound_speed(temp)
     gamma = gas.gamma(temp, pres)
@@ -127,7 +185,11 @@ def _build_state(
     if mach is not None and uvel is None:
         uvel = mach * a
     elif uvel is not None and mach is None:
-        mach = uvel / a if a > 0 else None
+        # the Mach number needs a positive speed of sound
+        if a > 0:
+            mach = uvel / a
+        else:
+            mach = None
 
     # transport properties
     mu = None
@@ -139,7 +201,7 @@ def _build_state(
         mu = transport.mu(temp)
         nu = transport.nu(temp, dens)
         if computed_pr is None:
-            computed_pr = 0.71
+            computed_pr = DEFAULT_PR
         # compute re1 if we have velocity
         if uvel is not None and mu > 0:
             re1 = dens * uvel / mu
@@ -154,20 +216,27 @@ def _build_state(
         pres_stag, temp_stag, dens_stag = stat_to_stag(mach, pres, temp, gamma, r_gas)
         enth_stag = cp * temp_stag
 
-    # reference time scale
-    tref = lref / uvel if uvel is not None and uvel > 0 else None
+    # reference time scale (needs a positive velocity)
+    tref = None
+    if uvel is not None and uvel > 0:
+        tref = lref / uvel
 
     # turbulence scales (if transport is available)
-    kol = None
-    tay = None
+    kolmogorov = None
+    taylor = None
 
     if nu is not None and uvel is not None and uvel > 0:
-        kol = kolmogorov_scales(nu, uvel, lref)
-        tay = taylor_scales(nu, uvel, lref)
+        kolmogorov = kolmogorov_scales(nu, uvel, lref)
+        taylor = taylor_scales(nu, uvel, lref)
 
-    return FlowState(
+    # the transport model as a serializable spec
+    transport_spec = None
+    if transport is not None:
+        transport_spec = transport_model_to_spec(transport)
+
+    state = FlowState(
         gas_model=gas.name,
-        transport_model=transport_model_to_spec(transport) if transport else None,
+        transport_model=transport_spec,
         pres=pres,
         temp=temp,
         dens=dens,
@@ -188,23 +257,15 @@ def _build_state(
         temp_stag=temp_stag,
         dens_stag=dens_stag,
         enth_stag=enth_stag,
-        kolmogorov=kol,
-        taylor=tay,
+        kolmogorov=kolmogorov,
+        taylor=taylor,
         altitude=altitude,
         atmosphere_model=atmosphere_model,
         notes=notes,
         provenance=provenance,
     )
 
-
-# --------------------------------------------------
-# type alias for dimensional inputs that accept optional units
-# --------------------------------------------------
-# Users can provide either:
-#   - A plain float (assumed SI): pres=101325
-#   - A tuple with units: pres=(14.7, "psi"), temp=(25, "C")
-# This allows solve() to accept mixed units without manual conversion.
-ValueWithUnit = float | tuple[float, str]
+    return state
 
 
 # --------------------------------------------------
@@ -213,7 +274,7 @@ ValueWithUnit = float | tuple[float, str]
 # This function takes a ValueWithUnit and a converter function, and returns the value in SI units
 def _parse_value(
     value: ValueWithUnit | None,
-    converter: callable,
+    converter: Callable[[float, str], float],
 ) -> float | None:
     """
     Parse a value that may include a unit tuple.
@@ -221,21 +282,31 @@ def _parse_value(
     If value is a tuple (val, unit), convert to SI using the converter
     If value is a plain float, return as is (assumed SI units)
     If value is None, return None
+
+    Args:
+        value: A float in SI units, a (value, unit) tuple, or None.
+        converter: Unit conversion to SI, e.g. convert_pressure.
+
+    Returns:
+        The value in SI units, or None.
     """
 
-    # check if value is None -> return None
+    # check if value is None -> None
     if value is None:
-        return None
+        parsed = None
 
     # check if value is a tuple -> convert to SI units using converter
-    if isinstance(value, tuple):
+    elif isinstance(value, tuple):
         # value is a tuple of (val, unit) -> as specified by ValueWithUnit => split
         val, unit = value
         # convert to SI using the provided converter function (e.g. convert_pressure, convert_temperature)
-        return converter(val, unit)
+        parsed = converter(val, unit)
 
-    # return value as is if none of the previous conditions were met (assumed SI)
-    return value
+    # keep value as is if none of the previous conditions were met (assumed SI)
+    else:
+        parsed = value
+
+    return parsed
 
 
 # --------------------------------------------------
@@ -336,10 +407,8 @@ def solve(
             is missing for the closest sets and lists all valid sets).
     """
 
-    # --------------------------------------------------
     # capture provenance before unit conversion
     # this records the original inputs exactly as passed by the user
-    # --------------------------------------------------
     raw_inputs = {}
     if pres is not None:
         raw_inputs["pres"] = pres
@@ -365,14 +434,16 @@ def solve(
         raw_inputs["notes"] = notes
 
     # convert tuples to lists for JSON serialization
-    def tuple_to_list(val):
-        if isinstance(val, tuple):
-            return list(val)
-        return val
+    provenance_inputs = {}
+    for name, value in raw_inputs.items():
+        if isinstance(value, tuple):
+            provenance_inputs[name] = list(value)
+        else:
+            provenance_inputs[name] = value
 
     provenance = {
         "builder": "solve",
-        "inputs": {k: tuple_to_list(v) for k, v in raw_inputs.items()},
+        "inputs": provenance_inputs,
     }
 
     # metadata: stored unchanged as provenance["meta"], never read here; a deep
@@ -414,8 +485,6 @@ def solve(
     # resolve gas string to (PerfectGas, default transport) via registry
     # also sets transport to the gas-matched default if caller did not provide one
     if isinstance(gas, str):
-        from flow_state.gas.registry import get_gas
-
         gas, default_transport = get_gas(gas)
         if transport is None:
             transport = default_transport
@@ -480,10 +549,15 @@ def from_mach_pres_temp(
     Returns:
         FlowState with computed properties.
     """
+    # record the inputs when called directly, then name this builder
     if provenance is None:
         provenance = {"inputs": {"mach": mach, "pres": pres, "temp": temp}}
     provenance["builder"] = "from_mach_pres_temp"
-    return _build_state(pres, temp, mach, None, gas, transport, pr, lref, notes, provenance)
+
+    # build the state from the Mach number (the velocity follows from it)
+    state = _build_state(pres, temp, mach, None, gas, transport, pr, lref, notes, provenance)
+
+    return state
 
 
 # --------------------------------------------------
@@ -613,12 +687,17 @@ def from_mach_pres_stag_temp_stag(
     r_gas = gas.r_gas(temp_stag, pres_stag)
     static = stag_to_stat(mach, pres_stag, temp_stag, gamma=gamma, r_gas=r_gas)
 
+    # record the inputs when called directly, then name this builder
     if provenance is None:
         provenance = {"inputs": {"mach": mach, "pres_stag": pres_stag, "temp_stag": temp_stag}}
     provenance["builder"] = "from_mach_pres_stag_temp_stag"
-    return _build_state(
+
+    # build the state from the static conditions
+    state = _build_state(
         static.pres, static.temp, mach, None, gas, transport, pr, lref, notes, provenance
     )
+
+    return state
 
 
 # --------------------------------------------------
@@ -652,14 +731,19 @@ def from_mach_altitude_atmosphere(
     Returns:
         FlowState at the specified altitude and Mach.
     """
+    # pressure and temperature of the atmosphere at the altitude
     atm_model, atm_name = _resolve_atmosphere(atm)
-    atm = atm_model(altitude)
+    atm_state = atm_model(altitude)
+
+    # record the inputs when called directly, then name this builder
     if provenance is None:
         provenance = {"inputs": {"altitude": altitude, "mach": mach}}
     provenance["builder"] = "from_mach_altitude_atmosphere"
-    return _build_state(
-        atm.pres,
-        atm.temp,
+
+    # build the state from the Mach number (the velocity follows from it)
+    state = _build_state(
+        atm_state.pres,
+        atm_state.temp,
         mach,
         None,
         gas,
@@ -671,6 +755,8 @@ def from_mach_altitude_atmosphere(
         altitude=altitude,
         atmosphere_model=atm_name,
     )
+
+    return state
 
 
 # --------------------------------------------------
@@ -774,14 +860,24 @@ def from_re1_temp_mach(
         FlowState with pressure solved from target Re1.
     """
 
+    # re1 at one pressure minus the target: zero at the solution
     def residual(pres: float) -> float:
-        return _compute_re1(pres, temp, mach, gas, transport) - re1
+        """Unit Reynolds number at pres minus the target [1/m]."""
+        difference = _compute_re1(pres, temp, mach, gas, transport) - re1
+        return difference
 
+    # solve for the pressure
     pres = bisect(residual, pres_bounds[0], pres_bounds[1], rel_tol=tol)
+
+    # record the inputs when called directly, then name this builder
     if provenance is None:
         provenance = {"inputs": {"re1": re1, "temp": temp, "mach": mach}}
     provenance["builder"] = "from_re1_temp_mach"
-    return _build_state(pres, temp, mach, None, gas, transport, pr, lref, notes, provenance)
+
+    # build the state at the pressure found
+    state = _build_state(pres, temp, mach, None, gas, transport, pr, lref, notes, provenance)
+
+    return state
 
 
 # --------------------------------------------------
@@ -822,14 +918,24 @@ def from_re1_pres_mach(
         FlowState with temperature solved from target Re1.
     """
 
+    # re1 at one temperature minus the target: zero at the solution
     def residual(temp: float) -> float:
-        return _compute_re1(pres, temp, mach, gas, transport) - re1
+        """Unit Reynolds number at temp minus the target [1/m]."""
+        difference = _compute_re1(pres, temp, mach, gas, transport) - re1
+        return difference
 
+    # solve for the temperature
     temp = bisect(residual, temp_bounds[0], temp_bounds[1], rel_tol=tol)
+
+    # record the inputs when called directly, then name this builder
     if provenance is None:
         provenance = {"inputs": {"re1": re1, "pres": pres, "mach": mach}}
     provenance["builder"] = "from_re1_pres_mach"
-    return _build_state(pres, temp, mach, None, gas, transport, pr, lref, notes, provenance)
+
+    # build the state at the temperature found
+    state = _build_state(pres, temp, mach, None, gas, transport, pr, lref, notes, provenance)
+
+    return state
 
 
 # --------------------------------------------------
@@ -941,11 +1047,16 @@ def from_re1_pres_stag_temp_stag(
 
     # unit Reynolds number at one Mach number, for these stagnation conditions
     def re1_at(mach: float) -> float:
+        """Unit Reynolds number [1/m] at mach, from the stagnation conditions."""
         static = stag_to_stat(mach, pres_stag, temp_stag, gamma=gamma, r_gas=r_gas)
-        return _compute_re1(static.pres, static.temp, mach, gas, transport)
+        re1_value = _compute_re1(static.pres, static.temp, mach, gas, transport)
+        return re1_value
 
+    # re1 at one Mach number minus the target: zero at the solution
     def residual(mach: float) -> float:
-        return re1_at(mach) - re1
+        """Unit Reynolds number at mach minus the target [1/m]."""
+        difference = re1_at(mach) - re1
+        return difference
 
     # search range: the one given, or the high-Mach side of the re1 peak
     if mach_bounds is None:
@@ -976,9 +1087,13 @@ def from_re1_pres_stag_temp_stag(
     # solve for the Mach number, then the static state
     mach = bisect(residual, mach_low, mach_high, rel_tol=tol)
     static = stag_to_stat(mach, pres_stag, temp_stag, gamma=gamma, r_gas=r_gas)
+
+    # record the inputs when called directly, then name this builder
     if provenance is None:
         provenance = {"inputs": {"re1": re1, "pres_stag": pres_stag, "temp_stag": temp_stag}}
     provenance["builder"] = "from_re1_pres_stag_temp_stag"
+
+    # build the state at the Mach number found
     state = _build_state(
         static.pres, static.temp, mach, None, gas, transport, pr, lref, notes, provenance
     )
@@ -1096,11 +1211,16 @@ def from_mach_re1_atmosphere(
 
     # unit Reynolds number at one altitude of the atmosphere model
     def re1_at(altitude: float) -> float:
-        atm = atm_model(altitude)
-        return _compute_re1(atm.pres, atm.temp, mach, gas, transport)
+        """Unit Reynolds number [1/m] at altitude, from the atmosphere model."""
+        atm_state = atm_model(altitude)
+        re1_value = _compute_re1(atm_state.pres, atm_state.temp, mach, gas, transport)
+        return re1_value
 
+    # re1 at one altitude minus the target: zero at the solution
     def residual(altitude: float) -> float:
-        return re1_at(altitude) - re1
+        """Unit Reynolds number at altitude minus the target [1/m]."""
+        difference = re1_at(altitude) - re1
+        return difference
 
     # check: bisection needs the target between the re1 values at the two ends
     # of the search range (re1 falls with altitude through the whole range)
@@ -1115,14 +1235,19 @@ def from_mach_re1_atmosphere(
             f"{z_low / 1000.0:g} km to {re1_high:.4g} 1/m at {z_high / 1000.0:g} km"
         )
 
+    # solve for the altitude, then the atmosphere there
     altitude = bisect(residual, z_low, z_high, rel_tol=tol)
-    atm = atm_model(altitude)
+    atm_state = atm_model(altitude)
+
+    # record the inputs when called directly, then name this builder
     if provenance is None:
         provenance = {"inputs": {"re1": re1, "mach": mach}}
     provenance["builder"] = "from_mach_re1_atmosphere"
-    return _build_state(
-        atm.pres,
-        atm.temp,
+
+    # build the state at the altitude found
+    state = _build_state(
+        atm_state.pres,
+        atm_state.temp,
         mach,
         None,
         gas,
@@ -1134,6 +1259,8 @@ def from_mach_re1_atmosphere(
         altitude=altitude,
         atmosphere_model=atm_name,
     )
+
+    return state
 
 
 # --------------------------------------------------
@@ -1217,7 +1344,15 @@ def _find_input_set(given: frozenset[str]) -> InputSet:
 
 
 def _ordered(names: frozenset[str] | set[str]) -> list[str]:
-    """Input names in the order of SOLVE_INPUTS."""
+    """
+    Input names in the order of SOLVE_INPUTS.
+
+    Args:
+        names: Names of solve() inputs.
+
+    Returns:
+        The names, ordered as in the solve() signature.
+    """
 
     # keep the names given, in the order of the solve() signature
     ordered = []

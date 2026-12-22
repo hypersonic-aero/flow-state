@@ -7,9 +7,10 @@ tests for re1-based solvers (bisection search for flow conditions)
 # --------------------------------------------------
 
 import pytest
+from atmosphere_models import get_atmosphere_model
+from gas_models.thermo import PerfectGas
+from gas_models.transport import Sutherland
 
-from flow_state.atmosphere import get_atmosphere_model
-from flow_state.gas import PerfectGas
 from flow_state.isentropic import stag_to_stat
 from flow_state.solvers import (
     MACH_SEARCH_RANGE,
@@ -20,7 +21,6 @@ from flow_state.solvers import (
     from_re1_pres_stag_temp_stag,
     from_re1_temp_mach,
 )
-from flow_state.transport import Sutherland
 
 # --------------------------------------------------
 # fixtures for gas and transport models
@@ -124,8 +124,9 @@ class TestFromRe1PresMach:
         pres = 50000.0
         mach = 3.0
 
-        state = from_re1_pres_mach(re1_target, pres, mach, air, sutherland,
-                                   temp_bounds=(100.0, 500.0))
+        state = from_re1_pres_mach(
+            re1_target, pres, mach, air, sutherland, temp_bounds=(100.0, 500.0)
+        )
 
         assert state.re1 == pytest.approx(re1_target, rel=1e-4)
 
@@ -139,8 +140,7 @@ class TestFromRe1PresMach:
 
         # note: re1 vs T is non-monotonic, so there may be multiple solutions
         # narrow the bounds to find the specific solution we want
-        state = from_re1_pres_mach(re1, pres, mach, air, sutherland,
-                                   temp_bounds=(300.0, 500.0))
+        state = from_re1_pres_mach(re1, pres, mach, air, sutherland, temp_bounds=(300.0, 500.0))
 
         assert state.temp == pytest.approx(temp_original, rel=1e-4)
 
@@ -164,13 +164,18 @@ class TestFromRe1PresStag:
         temp_stag = 600.0
         mach_original = 3.0
 
-        static = stag_to_stat(mach_original, pres_stag, temp_stag,
-                              gamma=air.gamma(temp_stag, pres_stag),
-                              r_gas=air.r_gas(temp_stag, pres_stag))
+        static = stag_to_stat(
+            mach_original,
+            pres_stag,
+            temp_stag,
+            gamma=air.gamma(temp_stag, pres_stag),
+            r_gas=air.r_gas(temp_stag, pres_stag),
+        )
         re1 = _compute_re1(static.pres, static.temp, mach_original, air, sutherland)
 
-        state = from_re1_pres_stag_temp_stag(re1, pres_stag, temp_stag, air, sutherland,
-                                             mach_bounds=(0.5, 8.0))
+        state = from_re1_pres_stag_temp_stag(
+            re1, pres_stag, temp_stag, air, sutherland, mach_bounds=(0.5, 8.0)
+        )
 
         assert state.mach == pytest.approx(mach_original, rel=1e-3)
 
@@ -180,13 +185,18 @@ class TestFromRe1PresStag:
         temp_stag = 800.0
         mach_original = 4.0
 
-        static = stag_to_stat(mach_original, pres_stag, temp_stag,
-                              gamma=air.gamma(temp_stag, pres_stag),
-                              r_gas=air.r_gas(temp_stag, pres_stag))
+        static = stag_to_stat(
+            mach_original,
+            pres_stag,
+            temp_stag,
+            gamma=air.gamma(temp_stag, pres_stag),
+            r_gas=air.r_gas(temp_stag, pres_stag),
+        )
         re1_target = _compute_re1(static.pres, static.temp, mach_original, air, sutherland)
 
-        state = from_re1_pres_stag_temp_stag(re1_target, pres_stag, temp_stag, air, sutherland,
-                                             mach_bounds=(1.0, 10.0))
+        state = from_re1_pres_stag_temp_stag(
+            re1_target, pres_stag, temp_stag, air, sutherland, mach_bounds=(1.0, 10.0)
+        )
 
         assert state.mach == pytest.approx(mach_original, rel=1e-3)
 
@@ -196,8 +206,9 @@ class TestFromRe1PresStag:
         temp_stag = 800.0
         re1_target = 1e6
 
-        state = from_re1_pres_stag_temp_stag(re1_target, pres_stag, temp_stag, air, sutherland,
-                                             mach_bounds=(0.1, 15.0))
+        state = from_re1_pres_stag_temp_stag(
+            re1_target, pres_stag, temp_stag, air, sutherland, mach_bounds=(0.1, 15.0)
+        )
 
         assert state.re1 == pytest.approx(re1_target, rel=1e-4)
 
@@ -208,9 +219,13 @@ class TestFromRe1PresStag:
 
     def _re1_at(self, mach, air, sutherland):
         """re1 at one Mach number for the stagnation conditions above"""
-        static = stag_to_stat(mach, self.PRES_STAG, self.TEMP_STAG,
-                              gamma=air.gamma(self.TEMP_STAG, self.PRES_STAG),
-                              r_gas=air.r_gas(self.TEMP_STAG, self.PRES_STAG))
+        static = stag_to_stat(
+            mach,
+            self.PRES_STAG,
+            self.TEMP_STAG,
+            gamma=air.gamma(self.TEMP_STAG, self.PRES_STAG),
+            r_gas=air.r_gas(self.TEMP_STAG, self.PRES_STAG),
+        )
         return _compute_re1(static.pres, static.temp, mach, air, sutherland)
 
     def test_peak_is_a_maximum(self, air, sutherland):
@@ -243,7 +258,11 @@ class TestFromRe1PresStag:
         )
 
         state = from_re1_pres_stag_temp_stag(
-            re1_target, self.PRES_STAG, self.TEMP_STAG, air, sutherland,
+            re1_target,
+            self.PRES_STAG,
+            self.TEMP_STAG,
+            air,
+            sutherland,
             mach_bounds=(MACH_SEARCH_RANGE[0], mach_peak),
         )
 
@@ -271,7 +290,11 @@ class TestFromRe1PresStag:
 
         with pytest.raises(ValueError, match="is not reached between Mach 8 and 12"):
             from_re1_pres_stag_temp_stag(
-                re1_target, self.PRES_STAG, self.TEMP_STAG, air, sutherland,
+                re1_target,
+                self.PRES_STAG,
+                self.TEMP_STAG,
+                air,
+                sutherland,
                 mach_bounds=(8.0, 12.0),
             )
 
@@ -361,8 +384,7 @@ class TestBisectionEdgeCases:
         mach = 2.0
 
         state = from_re1_temp_mach(
-            re1_target, temp, mach, air, sutherland,
-            pres_bounds=(1000, 500000)
+            re1_target, temp, mach, air, sutherland, pres_bounds=(1000, 500000)
         )
 
         assert state.re1 == pytest.approx(re1_target, rel=1e-6)

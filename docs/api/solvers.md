@@ -44,7 +44,7 @@ All arguments are keyword-only.
 
 - `gas`: Gas model: a `PerfectGas`, or a name (`"air"`, `"n2"`); default air, \(R = R^*/\mathcal{M}_0 = 287.0531\) J/(kg·K) and \(\gamma = 1.4\)
 - `transport`: Viscosity model; default Sutherland for the gas
-- `atm`: Atmosphere model for the sets with `altitude` or `re1 + mach`: `"ussa76"` (default), `"cira86"`, an instance such as `CIRA86(latitude=35, month=7)`, or any callable (see [Atmosphere](atmosphere.md))
+- `atm`: Atmosphere model for the sets with `altitude` or `re1 + mach`: `"ussa76"` (default), `"cira86"`, an instance such as `CIRA86(latitude=35, month=7)` of [atmosphere-models](https://hypersonic-aero.github.io/atmosphere-models), or any callable (see [Custom Atmosphere Models](#custom-atmosphere-models))
 - `lref`: Reference length for the turbulence scales [m] or `(value, "unit")`
 - `pr`: Prandtl number (default 0.71)
 - `notes`: Free text stored with the state
@@ -133,8 +133,8 @@ The `re1` sets find the missing quantity by bisection.
 
     ```python
     from flow_state import from_re1_pres_stag_temp_stag
-    from flow_state.gas import PerfectGas
-    from flow_state.transport import Sutherland
+    from gas_models.thermo import PerfectGas
+    from gas_models.transport import Sutherland
 
     state = from_re1_pres_stag_temp_stag(
         5e6, 1e6, 450.0, PerfectGas.air(), Sutherland.air(), mach_bounds=(0.01, 1.0)
@@ -166,13 +166,40 @@ state = solve(mach=6.0, pres_stag=(140, "psi"), temp_stag=420,
               meta={"case": "BAM6QT run 42", "date": "2026-12-19"})
 ```
 
+### Custom Atmosphere Models
+
+`solve()` accepts any callable that takes a geometric altitude [m] and returns an `AtmosphereState` of [atmosphere-models](https://hypersonic-aero.github.io/atmosphere-models):
+
+```python
+import math
+
+from atmosphere_models import AtmosphereState
+from gas_models.constants import R_AIR
+
+from flow_state import solve
+
+
+def isothermal_atmosphere(altitude: float) -> AtmosphereState:
+    """Isothermal atmosphere with a 7.4 km scale height, for testing."""
+    temp = 250.0
+    pres = 101325.0 * math.exp(-altitude / 7400.0)
+    dens = pres / (R_AIR * temp)
+    return AtmosphereState(altitude=altitude, temp=temp, pres=pres, dens=dens)
+
+
+state = solve(mach=7.0, altitude=30_000, atm=isothermal_atmosphere)
+```
+
+`solve()` uses the atmosphere's pressure and temperature; the flow state's density follows from the gas model. For `re1 + mach`, the model must cover the search range from 0 to 86 km.
+
 ## Builders
 
 Each builder takes its inputs in SI units, followed by the gas model and the options of `solve()`:
 
 ```python
+from gas_models.thermo import PerfectGas
+
 from flow_state import from_mach_altitude_atmosphere
-from flow_state.gas import PerfectGas
 
 state = from_mach_altitude_atmosphere(25_000.0, 6.0, PerfectGas.air())
 ```
@@ -234,7 +261,7 @@ isentropic.stag_to_stat(mach, pres_stag, temp_stag, gamma=1.4, r_gas=R_AIR) -> S
 isentropic.stat_to_stag(mach, pres, temp, gamma=1.4, r_gas=R_AIR) -> StagnationState
 ```
 
-Convert between static and stagnation pressure, temperature and density. The default gas constant is that of air, \(R^*/\mathcal{M}_0 = 287.0531\) J/(kg·K) (`flow_state.constants.R_AIR`).
+Convert between static and stagnation pressure, temperature and density. The default gas constant is that of air, \(R^*/\mathcal{M}_0 = 287.0531\) J/(kg·K) (`R_AIR` of [gas-models](https://hypersonic-aero.github.io/gas-models): `gas_models.constants.R_AIR`).
 
 ### Example
 

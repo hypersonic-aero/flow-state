@@ -14,9 +14,12 @@ from typing import NamedTuple
 class KolmogorovScales(NamedTuple):
     """Kolmogorov turbulence scales (dissipation range)."""
 
-    eta: float      # Kolmogorov length scale [m]
-    tau: float      # Kolmogorov time scale [s]
-    vel: float      # Kolmogorov velocity scale [m/s]
+    # Kolmogorov length scale [m]
+    eta: float
+    # Kolmogorov time scale [s]
+    tau: float
+    # Kolmogorov velocity scale [m/s]
+    vel: float
 
 
 # --------------------------------------------------
@@ -25,8 +28,10 @@ class KolmogorovScales(NamedTuple):
 class TaylorScales(NamedTuple):
     """Taylor microscale (intermediate/inertial range)."""
 
-    lmbda: float    # Taylor microscale [m]
-    re_lambda: float  # Taylor-scale Reynolds number [-]
+    # Taylor microscale [m]
+    lmbda: float
+    # Taylor-scale Reynolds number [-]
+    re_lambda: float
 
 
 # --------------------------------------------------
@@ -54,6 +59,9 @@ def kolmogorov_scales(
         - tau: Kolmogorov time scale, tau = (nu/epsilon)^(1/2) [s]
         - vel: Kolmogorov velocity scale, vel = (nu*epsilon)^(1/4) [m/s]
 
+    Raises:
+        ValueError: If nu, uvel or lref is not positive.
+
     Notes:
         The dissipation rate is estimated as epsilon = U^3/L, which assumes:
         - Turbulent kinetic energy is O(U^2)
@@ -70,6 +78,8 @@ def kolmogorov_scales(
         >>> scales = kolmogorov_scales(nu=1.5e-5, uvel=100.0, lref=1.0)
         >>> print(f"eta = {scales.eta:.2e} m")
     """
+
+    # validate inputs
     if nu <= 0:
         raise ValueError(f"Kinematic viscosity must be positive, got {nu}")
     if uvel <= 0:
@@ -89,7 +99,9 @@ def kolmogorov_scales(
     # Kolmogorov velocity scale: vel = (nu * epsilon)^(1/4)
     vel = (nu * epsilon) ** 0.25
 
-    return KolmogorovScales(eta=eta, tau=tau, vel=vel)
+    scales = KolmogorovScales(eta=eta, tau=tau, vel=vel)
+
+    return scales
 
 
 # --------------------------------------------------
@@ -117,6 +129,9 @@ def taylor_scales(
         - lmbda: Taylor microscale [m]
         - re_lambda: Taylor-scale Reynolds number, Re_lambda = u' * lambda / nu [-]
 
+    Raises:
+        ValueError: If nu, uvel or lref is not positive.
+
     Notes:
         Using the relation lambda = L * sqrt(15) * Re^(-1/2), which comes from:
         - epsilon = 15 * nu * (u'/lambda)^2  (isotropic turbulence)
@@ -131,6 +146,8 @@ def taylor_scales(
         >>> scales = taylor_scales(nu=1.5e-5, uvel=100.0, lref=1.0)
         >>> print(f"lambda = {scales.lmbda:.2e} m, Re_lambda = {scales.re_lambda:.0f}")
     """
+
+    # validate inputs
     if nu <= 0:
         raise ValueError(f"Kinematic viscosity must be positive, got {nu}")
     if uvel <= 0:
@@ -142,9 +159,11 @@ def taylor_scales(
     re = uvel * lref / nu
 
     # Taylor microscale: lambda = L * sqrt(15) * Re^(-1/2)
-    lmbda = lref * (15.0 ** 0.5) * (re ** -0.5)
+    lmbda = lref * (15.0**0.5) * (re**-0.5)
 
     # Taylor-scale Reynolds number: Re_lambda = u' * lambda / nu
     re_lambda = uvel * lmbda / nu
 
-    return TaylorScales(lmbda=lmbda, re_lambda=re_lambda)
+    scales = TaylorScales(lmbda=lmbda, re_lambda=re_lambda)
+
+    return scales

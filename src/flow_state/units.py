@@ -4,6 +4,20 @@ All functions convert to SI units (Pa, K, m, etc.).
 """
 
 # --------------------------------------------------
+# load necessary modules
+# --------------------------------------------------
+from collections.abc import Callable
+
+# --------------------------------------------------
+# value types
+# --------------------------------------------------
+
+# a dimensional input: a number in SI units (pres=101325), or a (value, unit)
+# tuple converted to SI by the functions below (pres=(14.7, "psi"),
+# temp=(25, "C")); TOML configs give the tuple as [value, "unit"]
+ValueWithUnit = float | tuple[float, str]
+
+# --------------------------------------------------
 # pressure converters
 # --------------------------------------------------
 
@@ -22,6 +36,7 @@ _PRES_CONVERTERS: dict[str, float] = {
     "torr": TORR_TO_PA,
 }
 
+
 # define pressure converter function
 def convert_pressure(value: float, unit: str) -> float:
     """
@@ -29,19 +44,26 @@ def convert_pressure(value: float, unit: str) -> float:
 
     Args:
         value: Pressure value
-        unit: Unit string (pa, psi, atm, bar, mbar, torr)
+        unit: Unit string (pa, psi, atm, bar, torr)
 
     Returns:
         Pressure in pascal
+
+    Raises:
+        ValueError: If the unit is not supported.
     """
     # get the unit in lowercase and stripped of whitespace for matching
     unit_lower = unit.lower().strip()
 
     # check if the unit is supported and convert, if not raise an error
     if unit_lower not in _PRES_CONVERTERS:
-        raise ValueError(f"Unknown pressure unit: {unit}. "
-                        f"Supported: {list(_PRES_CONVERTERS.keys())}")
-    return value * _PRES_CONVERTERS[unit_lower]
+        raise ValueError(
+            f"Unknown pressure unit: {unit}. Supported: {list(_PRES_CONVERTERS.keys())}"
+        )
+    pres_pa = value * _PRES_CONVERTERS[unit_lower]
+
+    return pres_pa
+
 
 # --------------------------------------------------
 # temperature converters
@@ -52,7 +74,7 @@ CELSIUS_TO_K = 273.15
 RANKINE_TO_K = 5.0 / 9.0
 
 # define temperature converter functions for supported units
-_TEMP_CONVERTERS: dict[str, callable] = {
+_TEMP_CONVERTERS: dict[str, Callable[[float], float]] = {
     "k": lambda t: t,
     "kelvin": lambda t: t,
     "c": lambda t: t + CELSIUS_TO_K,
@@ -62,6 +84,7 @@ _TEMP_CONVERTERS: dict[str, callable] = {
     "r": lambda t: t * RANKINE_TO_K,
     "rankine": lambda t: t * RANKINE_TO_K,
 }
+
 
 def convert_temperature(value: float, unit: str) -> float:
     """
@@ -73,12 +96,21 @@ def convert_temperature(value: float, unit: str) -> float:
 
     Returns:
         Temperature in Kelvin
+
+    Raises:
+        ValueError: If the unit is not supported.
     """
+    # get the unit in lowercase and stripped of whitespace for matching
     unit_lower = unit.lower().strip()
+
+    # check if the unit is supported and convert, if not raise an error
     if unit_lower not in _TEMP_CONVERTERS:
-        raise ValueError(f"Unknown temperature unit: {unit}. "
-                        f"Supported: {list(_TEMP_CONVERTERS.keys())}")
-    return _TEMP_CONVERTERS[unit_lower](value)
+        raise ValueError(
+            f"Unknown temperature unit: {unit}. Supported: {list(_TEMP_CONVERTERS.keys())}"
+        )
+    temp_k = _TEMP_CONVERTERS[unit_lower](value)
+
+    return temp_k
 
 
 # --------------------------------------------------
@@ -106,6 +138,7 @@ _LENGTH_CONVERTERS: dict[str, float] = {
     "km": KM_TO_M,
 }
 
+
 # length converter function
 def convert_length(value: float, unit: str) -> float:
     """
@@ -117,12 +150,22 @@ def convert_length(value: float, unit: str) -> float:
 
     Returns:
         Length in meters
+
+    Raises:
+        ValueError: If the unit is not supported.
     """
+    # get the unit in lowercase and stripped of whitespace for matching
     unit_lower = unit.lower().strip()
+
+    # check if the unit is supported and convert, if not raise an error
     if unit_lower not in _LENGTH_CONVERTERS:
-        raise ValueError(f"Unknown length unit: {unit}. "
-                        f"Supported: {list(_LENGTH_CONVERTERS.keys())}")
-    return value * _LENGTH_CONVERTERS[unit_lower]
+        raise ValueError(
+            f"Unknown length unit: {unit}. Supported: {list(_LENGTH_CONVERTERS.keys())}"
+        )
+    length_m = value * _LENGTH_CONVERTERS[unit_lower]
+
+    return length_m
+
 
 # --------------------------------------------------
 # velocity converters
@@ -146,6 +189,7 @@ _VELOCITY_CONVERTERS: dict[str, float] = {
     "km/h": KPH_TO_M_PER_S,
 }
 
+
 # velocity converter function
 def convert_velocity(value: float, unit: str) -> float:
     """
@@ -157,9 +201,18 @@ def convert_velocity(value: float, unit: str) -> float:
 
     Returns:
         Velocity in m/s
+
+    Raises:
+        ValueError: If the unit is not supported.
     """
+    # get the unit in lowercase and stripped of whitespace for matching
     unit_lower = unit.lower().strip()
+
+    # check if the unit is supported and convert, if not raise an error
     if unit_lower not in _VELOCITY_CONVERTERS:
-        raise ValueError(f"Unknown velocity unit: {unit}. "
-                        f"Supported: {list(_VELOCITY_CONVERTERS.keys())}")
-    return value * _VELOCITY_CONVERTERS[unit_lower]
+        raise ValueError(
+            f"Unknown velocity unit: {unit}. Supported: {list(_VELOCITY_CONVERTERS.keys())}"
+        )
+    vel_ms = value * _VELOCITY_CONVERTERS[unit_lower]
+
+    return vel_ms

@@ -43,47 +43,41 @@ def bisect(
         True
     """
 
-    # --------------------------------------------------
     # compute function values for initial bounds
-    # --------------------------------------------------
-    f_lo, f_hi = f(lo), f(hi)
+    f_lo = f(lo)
+    f_hi = f(hi)
 
-    # --------------------------------------------------
     # check for sign change over interval (if none raise error, no root on interval)
-    # --------------------------------------------------
     if f_lo * f_hi > 0:
         raise ValueError(
             f"No sign change: f({lo})={f_lo:.3e}, f({hi})={f_hi:.3e}. "
             "Check bounds or ensure solution exists in range."
         )
 
-    # --------------------------------------------------
     # main bisection loop: loop until convergence or max iterations reached
-    # --------------------------------------------------
+    root = None
     for _ in range(max_iter):
-
         # compute midpoint and corresponding function value
         mid = 0.5 * (lo + hi)
         f_mid = f(mid)
 
-        # --------------------------------------------------
         # check convergence based on x-interval width (not f(x) value)
         # rationale: tolerance on x is more predictable than on f(x) because:
         #   - near a root, f(x) can be tiny but x still imprecise (shallow slope)
         #   - or f(x) can be "large" but x very accurate (steep slope)
         # this behavior matches the scipy brentq/bisect approach
-        # --------------------------------------------------
         if f_mid == 0.0:
             # exact root found, nothing else to be done
-            return mid
-        if abs_tol is not None:
+            converged = True
+        elif abs_tol is not None:
             # absolute tolerance: stop when interval width < abs_tol
-            if (hi - lo) < abs_tol:
-                return mid
+            converged = (hi - lo) < abs_tol
         else:
             # relative tolerance: stop when interval width < rel_tol * |hi|
-            if (hi - lo) / max(abs(hi), 1e-10) < rel_tol:
-                return mid
+            converged = (hi - lo) / max(abs(hi), 1e-10) < rel_tol
+        if converged:
+            root = mid
+            break
 
         # update bounds based on sign of f at midpoint
         if f_mid * f_lo < 0:
@@ -93,5 +87,8 @@ def bisect(
             lo = mid
             f_lo = f_mid
 
-    # if we reach here, max iterations were exceeded without convergence
-    raise ValueError(f"Bisection did not converge after {max_iter} iterations")
+    # if no root was found, max iterations were exceeded without convergence
+    if root is None:
+        raise ValueError(f"Bisection did not converge after {max_iter} iterations")
+
+    return root

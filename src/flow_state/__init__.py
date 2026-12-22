@@ -1,15 +1,11 @@
 """Compressible flow state utilities."""
 
+# --------------------------------------------------
+# load necessary modules
+# --------------------------------------------------
 from importlib.metadata import PackageNotFoundError, version
 
-# read installed package metadata when available
-try:
-    __version__ = version("flowstate")
-except PackageNotFoundError:
-    # default for source-tree execution where package metadata is absent
-    __version__ = "0+unknown"
-
-from flow_state import atmosphere, io
+from flow_state import io
 from flow_state.core import FlowState
 from flow_state.isentropic import stag_to_stat, stat_to_stag
 from flow_state.solvers import (
@@ -27,10 +23,22 @@ from flow_state.solvers import (
     solve,
 )
 
+# --------------------------------------------------
+# load version
+# --------------------------------------------------
+# read installed package metadata when available
+try:
+    __version__ = version("flowstate")
+except PackageNotFoundError:
+    # default for source-tree execution where package metadata is absent
+    __version__ = "0+unknown"
+
+# --------------------------------------------------
+# public api
+# --------------------------------------------------
 __all__ = [
     "__version__",
     # namespaces
-    "atmosphere",
     "io",
     # core
     "FlowState",
@@ -51,4 +59,3 @@ __all__ = [
     "stag_to_stat",
     "stat_to_stag",
 ]
-

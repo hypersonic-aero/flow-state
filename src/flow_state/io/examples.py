@@ -32,14 +32,30 @@ EXAMPLE_CONFIG = "flow_config.toml"
 # helpers
 # --------------------------------------------------
 def _examples_root() -> Traversable:
-    """Folder of the bundled examples inside the installed package."""
-    return files("flow_state") / "examples"
+    """
+    Folder of the bundled examples inside the installed package.
+
+    Returns:
+        The examples folder, as an importlib.resources Traversable.
+    """
+    root = files("flow_state") / "examples"
+
+    return root
 
 
 def _description(config_text: str) -> str:
-    """First text line of a config's header comment (dividers skipped)."""
+    """
+    First text line of a config's header comment (dividers skipped).
+
+    Args:
+        config_text: Content of an example's config file.
+
+    Returns:
+        The description, or "" if the header comment has no text line.
+    """
 
     # walk the leading comment block
+    description = ""
     for line in config_text.splitlines():
         stripped = line.strip()
 
@@ -50,9 +66,10 @@ def _description(config_text: str) -> str:
         # skip blank comment lines and dividers like "# -----"
         text = stripped.lstrip("#").strip()
         if text and set(text) - set("-=#"):
-            return text
+            description = text
+            break
 
-    return ""
+    return description
 
 
 # --------------------------------------------------
@@ -107,9 +124,7 @@ def copy_example(name: str, destination: str | Path, force: bool = False) -> lis
     destination = Path(destination)
     existing = [item.name for item in items if (destination / item.name).exists()]
     if existing and not force:
-        raise FileExistsError(
-            f"would overwrite {', '.join(existing)} (use --force to overwrite)"
-        )
+        raise FileExistsError(f"would overwrite {', '.join(existing)} (use --force to overwrite)")
 
     # copy every file of the example folder
     destination.mkdir(parents=True, exist_ok=True)

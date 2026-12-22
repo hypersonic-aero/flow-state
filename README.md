@@ -93,7 +93,7 @@ To publish a new version to [PyPI](https://pypi.org/project/flowstate/):
 
 1. Regenerate the API architecture diagram:
    ```bash
-   pydeps src/flow_state --noshow --max-bacon=4 --cluster -o docs/assets/architecture.svg
+   pydeps src/flow_state --noshow --max-bacon=4 --cluster --only flow_state gas_models atmosphere_models -o docs/assets/architecture.svg
    ```
 2. Commit and push to `main`
 3. Tag and push:

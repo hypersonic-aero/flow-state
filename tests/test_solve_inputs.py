@@ -11,10 +11,10 @@ import dataclasses
 import itertools
 
 import pytest
+from atmosphere_models import USSA76
+from gas_models.thermo import PerfectGas
 
 from flow_state import solvers
-from flow_state.atmosphere import USSA76
-from flow_state.gas import PerfectGas
 from flow_state.solvers import solve
 from flow_state.units import convert_velocity
 

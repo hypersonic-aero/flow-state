@@ -21,6 +21,9 @@ from __future__ import annotations
 import datetime
 from typing import Any, Literal
 
+from atmosphere_models import CIRA86
+from atmosphere_models.registry import MODELS as ATMOSPHERE_MODELS
+from gas_models.registry import get_gas
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -30,35 +33,37 @@ from pydantic import (
     model_validator,
 )
 
-from flow_state.atmosphere.registry import MODELS as ATMOSPHERE_MODELS
-from flow_state.gas.registry import get_gas
 from flow_state.units import (
+    ValueWithUnit,
     convert_length,
     convert_pressure,
     convert_temperature,
     convert_velocity,
 )
 
-# --------------------------------------------------
-# value types
-# --------------------------------------------------
-
-# a dimensional value: a number in SI units, or [value, "unit"] in the TOML
-ValueWithUnit = float | tuple[float, str]
-
 
 # --------------------------------------------------
 # helper: split a dimensional value
 # --------------------------------------------------
 def _split_value(value: ValueWithUnit) -> tuple[float, str | None]:
-    """Split a dimensional value into its number and unit (None for SI)."""
+    """
+    Split a dimensional value into its number and unit (None for SI).
+
+    Args:
+        value: A number in SI units, or a (value, unit) pair.
+
+    Returns:
+        (number, unit), with unit None for a plain number.
+    """
 
     # [value, "unit"] pairs arrive as tuples, plain numbers are SI
     if isinstance(value, tuple):
         number, unit = value
-        return number, unit
+    else:
+        number = value
+        unit = None
 
-    return value, None
+    return number, unit
 
 
 # --------------------------------------------------
@@ -105,14 +110,14 @@ class AtmosphereConfig(BaseModel):
 
     Attributes:
         model: Atmosphere model name.
-        latitude: Latitude [deg] (CIRA-86 only).
+        latitude: Latitude [deg], -80 to 80, south negative (CIRA-86 only).
         month: Month of the year, 1-12 (CIRA-86 only).
     """
 
     model_config = ConfigDict(extra="forbid")
 
     model: Literal["ussa76", "cira86"] = "ussa76"
-    latitude: float = Field(default=45.0, ge=-90.0, le=90.0)
+    latitude: float = Field(default=45.0, ge=-80.0, le=80.0)
     month: int = Field(default=1, ge=1, le=12)
 
 
@@ -175,41 +180,77 @@ class FlowConfig(BaseModel):
     @field_validator("pres", "pres_stag")
     @classmethod
     def _check_pressure(cls, value: ValueWithUnit | None) -> ValueWithUnit | None:
-        """Pressures: a known unit and a positive value."""
+        """
+        Pressures: a known unit and a positive value.
+
+        Args:
+            value: The value given in the config, or None.
+
+        Returns:
+            The value, unchanged.
+
+        Raises:
+            ValueError: If the unit is unknown or the pressure is not positive.
+        """
 
         # nothing to check for an absent value
-        if value is None:
-            return value
-
-        # convert to Pa (raises for an unknown unit), then check the sign
-        number, unit = _split_value(value)
-        pres_pa = convert_pressure(number, unit) if unit else number
-        if pres_pa <= 0.0:
-            raise ValueError(f"must be positive, got {value}")
+        if value is not None:
+            # convert to Pa (raises for an unknown unit), then check the sign
+            number, unit = _split_value(value)
+            if unit:
+                pres_pa = convert_pressure(number, unit)
+            else:
+                pres_pa = number
+            if pres_pa <= 0.0:
+                raise ValueError(f"must be positive, got {value}")
 
         return value
 
     @field_validator("temp", "temp_stag")
     @classmethod
     def _check_temperature(cls, value: ValueWithUnit | None) -> ValueWithUnit | None:
-        """Temperatures: a known unit and above absolute zero."""
+        """
+        Temperatures: a known unit and above absolute zero.
+
+        Args:
+            value: The value given in the config, or None.
+
+        Returns:
+            The value, unchanged.
+
+        Raises:
+            ValueError: If the unit is unknown or the temperature is not above
+                absolute zero.
+        """
 
         # nothing to check for an absent value
-        if value is None:
-            return value
-
-        # convert to K (raises for an unknown unit), then check absolute zero
-        number, unit = _split_value(value)
-        temp_k = convert_temperature(number, unit) if unit else number
-        if temp_k <= 0.0:
-            raise ValueError(f"must be above absolute zero, got {value}")
+        if value is not None:
+            # convert to K (raises for an unknown unit), then check absolute zero
+            number, unit = _split_value(value)
+            if unit:
+                temp_k = convert_temperature(number, unit)
+            else:
+                temp_k = number
+            if temp_k <= 0.0:
+                raise ValueError(f"must be above absolute zero, got {value}")
 
         return value
 
     @field_validator("altitude", "lref")
     @classmethod
     def _check_length(cls, value: ValueWithUnit | None) -> ValueWithUnit | None:
-        """Lengths: a known unit."""
+        """
+        Lengths: a known unit.
+
+        Args:
+            value: The value given in the config, or None.
+
+        Returns:
+            The value, unchanged.
+
+        Raises:
+            ValueError: If the unit is unknown.
+        """
 
         # convert to m, which raises for an unknown unit
         if value is not None:
@@ -222,7 +263,18 @@ class FlowConfig(BaseModel):
     @field_validator("uvel")
     @classmethod
     def _check_velocity(cls, value: ValueWithUnit | None) -> ValueWithUnit | None:
-        """Velocities: a known unit."""
+        """
+        Velocities: a known unit.
+
+        Args:
+            value: The value given in the config, or None.
+
+        Returns:
+            The value, unchanged.
+
+        Raises:
+            ValueError: If the unit is unknown.
+        """
 
         # convert to m/s, which raises for an unknown unit
         if value is not None:
@@ -235,7 +287,18 @@ class FlowConfig(BaseModel):
     @field_validator("gas")
     @classmethod
     def _check_gas(cls, value: str | None) -> str | None:
-        """Gas: a name the gas registry knows."""
+        """
+        Gas: a name the gas registry knows.
+
+        Args:
+            value: The value given in the config, or None.
+
+        Returns:
+            The value, unchanged.
+
+        Raises:
+            ValueError: If the gas registry does not know the name.
+        """
 
         # look the name up (raises ValueError listing the known gases)
         if value is not None:
@@ -246,7 +309,15 @@ class FlowConfig(BaseModel):
     @field_validator("meta", mode="before")
     @classmethod
     def _meta_dates_to_iso(cls, value: Any) -> Any:
-        """meta: TOML dates and times become ISO 8601 strings (JSON has no date type)."""
+        """
+        meta: TOML dates and times become ISO 8601 strings (JSON has no date type).
+
+        Args:
+            value: The [meta] table as tomllib read it.
+
+        Returns:
+            The table with dates and times as ISO 8601 strings.
+        """
 
         # convert before the JSON check, which would reject date objects
         converted = _dates_to_iso(value)
@@ -256,7 +327,18 @@ class FlowConfig(BaseModel):
     @field_validator("atm")
     @classmethod
     def _check_atmosphere_name(cls, value: str | None) -> str | None:
-        """atm: a name the atmosphere registry knows."""
+        """
+        atm: a name the atmosphere registry knows.
+
+        Args:
+            value: The value given in the config, or None.
+
+        Returns:
+            The value, unchanged.
+
+        Raises:
+            ValueError: If the atmosphere registry does not know the name.
+        """
 
         # check against the registered models
         if value is not None and value.lower() not in ATMOSPHERE_MODELS:
@@ -270,7 +352,15 @@ class FlowConfig(BaseModel):
     # --------------------------------------------------
     @model_validator(mode="after")
     def _check_one_atmosphere(self) -> FlowConfig:
-        """The atmosphere is given once: as atm or as an [atmosphere] table."""
+        """
+        The atmosphere is given once: as atm or as an [atmosphere] table.
+
+        Returns:
+            The config, unchanged.
+
+        Raises:
+            ValueError: If both atm and an [atmosphere] table are given.
+        """
 
         # check: not both forms at once
         if self.atm is not None and self.atmosphere is not None:
@@ -297,8 +387,6 @@ class FlowConfig(BaseModel):
             kwargs["atm"] = self.atm
         elif self.atmosphere is not None:
             if self.atmosphere.model == "cira86":
-                from flow_state.atmosphere import CIRA86
-
                 kwargs["atm"] = CIRA86(
                     latitude=self.atmosphere.latitude,
                     month=self.atmosphere.month,
